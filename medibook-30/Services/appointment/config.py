@@ -22,4 +22,4 @@ SERVICE_URLS = {
     "notification": "http://localhost:5005",
 }
 
-REQUEST_TIMEOUT = 3
+REQUEST_TIMEOUT = 10
