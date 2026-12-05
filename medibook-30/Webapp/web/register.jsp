@@ -29,8 +29,13 @@
         <label>Password:</label><br>
         <input type="password" name="password" required><br><br>
 
-        <label>Insurance Plan (optional: BASIC or GOLD):</label><br>
-        <input type="text" name="insurance_plan_code"><br><br>
+        <label for="insurance_plan_code">Insurance Plan (optional)</label><br>
+        <select id="insurance_plan_code" name="insurance_plan_code">
+            <option value="">None</option>
+            <option value="BASIC">BASIC</option>
+            <option value="GOLD">GOLD</option>
+            <option value="STAFF">STAFF</option>
+        </select><br><br>
 
         <button type="submit">Register</button>
     </form>

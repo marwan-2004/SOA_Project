@@ -12,8 +12,7 @@
         <li><a href="health">System Health (JSON)</a></li>
         <li><a href="register.jsp">Patient Registration</a></li>
         <li><a href="login.jsp">Patient Login</a></li>
-        <li><a href="doctors">Doctors & Slots</a></li>
-        <li><a href="profile">Patient Profile</a></li>
+        <li><a href="doctors">Doctors & Slots (login required)</a></li>
     </ul>
 </body>
 </html>

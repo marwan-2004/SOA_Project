@@ -25,55 +25,44 @@ public class DoctorsServlet extends HttpServlet {
         req.setCharacterEncoding("UTF-8");
         resp.setCharacterEncoding("UTF-8");
 
+        if (req.getSession(false) == null || req.getSession(false).getAttribute("patientId") == null) {
+            resp.sendRedirect(req.getContextPath() + "/login.jsp");
+            return;
+        }
+
         String specialty = req.getParameter("specialty");
-        String selectedDoctorId = req.getParameter("doctorId");
-        String slotDate = req.getParameter("date");
 
         String doctorsUrl = DOCTORS_BASE_URL;
         if (specialty != null && !specialty.trim().isEmpty()) {
             doctorsUrl += "?specialty=" + URLEncoder.encode(specialty.trim(), StandardCharsets.UTF_8);
         }
 
-        List<Map<String, String>> doctors = new ArrayList<>();
-        List<Map<String, String>> slots = new ArrayList<>();
-
         try {
             ApiClient.ApiResponse docResp = ApiClient.get(doctorsUrl);
-            if (docResp.statusCode == 200) {
-                doctors = parseJsonObjects(docResp.body);
-            } else {
-                String msg = extractJsonValue(docResp.body, "message");
-                req.setAttribute("error", msg != null ? msg : "Failed to load doctors (HTTP " + docResp.statusCode + ")");
-            }
-
-            if (selectedDoctorId != null && !selectedDoctorId.trim().isEmpty()) {
-                String slotsUrl = DOCTORS_BASE_URL + "/" + selectedDoctorId.trim() + "/slots";
-                if (slotDate != null && !slotDate.trim().isEmpty()) {
-                    slotsUrl += "?date=" + URLEncoder.encode(slotDate.trim(), StandardCharsets.UTF_8);
+            if (docResp.statusCode != 200) {
+                resp.setStatus(docResp.statusCode);
+                req.setAttribute("errorMessage", docResp.statusCode >= 500
+                        ? "The doctor service is temporarily unavailable. Please try again later."
+                        : extractJsonValue(docResp.body, "message"));
+                if (req.getAttribute("errorMessage") == null) {
+                    req.setAttribute("errorMessage", "Could not load doctors (HTTP " + docResp.statusCode + ").");
                 }
-
-                ApiClient.ApiResponse slotResp = ApiClient.get(slotsUrl);
-                if (slotResp.statusCode == 200) {
-                    slots = parseJsonObjects(slotResp.body);
-                } else {
-                    String msg = extractJsonValue(slotResp.body, "message");
-                    req.setAttribute("slotError", msg != null ? msg : "Failed to load slots (HTTP " + slotResp.statusCode + ")");
-                }
+                req.getRequestDispatcher("/error.jsp").forward(req, resp);
+                return;
             }
+            req.setAttribute("doctors", parseJsonObjects(docResp.body));
         } catch (IOException ex) {
-            req.setAttribute("error", "Doctor service is unreachable: " + ex.getMessage());
+            resp.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+            req.setAttribute("errorMessage", "The doctor service is unavailable. Please try again later.");
+            req.getRequestDispatcher("/error.jsp").forward(req, resp);
+            return;
         }
 
-        req.setAttribute("doctors", doctors);
-        req.setAttribute("slots", slots);
         req.setAttribute("specialty", specialty != null ? specialty.trim() : "");
-        req.setAttribute("selectedDoctorId", selectedDoctorId != null ? selectedDoctorId.trim() : "");
-        req.setAttribute("slotDate", slotDate != null ? slotDate.trim() : "");
-
         req.getRequestDispatcher("/doctors.jsp").forward(req, resp);
     }
 
-    private List<Map<String, String>> parseJsonObjects(String jsonArray) {
+    static List<Map<String, String>> parseJsonObjects(String jsonArray) {
         List<Map<String, String>> result = new ArrayList<>();
         if (jsonArray == null) {
             return result;
@@ -104,7 +93,7 @@ public class DoctorsServlet extends HttpServlet {
         return result;
     }
 
-    private String extractJsonValue(String json, String key) {
+    static String extractJsonValue(String json, String key) {
         if (json == null || key == null) {
             return null;
         }
