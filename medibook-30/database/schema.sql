@@ -76,4 +76,3 @@ CREATE TABLE notification_log (
     sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-SELECT * FROM slots;
