@@ -47,7 +47,7 @@
                                String slotId = slot.getOrDefault("slot_id", ""); %>
                             <tr>
                                 <td><%= slot.getOrDefault("start_time", "") %></td>
-                                <td><a class="btn" href="book.jsp?doctorId=<%= request.getAttribute("doctorId") %>&amp;slotId=<%= slotId %>">Book Slot</a></td>
+                                <td><a class="btn" href="book?doctorId=<%= request.getAttribute("doctorId") %>&amp;slotId=<%= slotId %>">Book Slot</a></td>
                             </tr>
                         <% } %>
                         </tbody>

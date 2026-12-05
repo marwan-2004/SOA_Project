@@ -24,7 +24,7 @@ public class ApiClient {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod(method);
         conn.setConnectTimeout(10000);
-        conn.setReadTimeout(15000);
+        conn.setReadTimeout(60000);
         conn.setRequestProperty("Accept", "application/json");
 
         if (jsonBody != null) {
