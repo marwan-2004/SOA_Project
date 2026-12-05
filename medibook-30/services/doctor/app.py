@@ -1,4 +1,5 @@
 from datetime import datetime, date, timedelta
+from werkzeug.exceptions import HTTPException
 from flask import Flask, jsonify, request
 import mysql.connector
 from config import DB_CONFIG
@@ -301,5 +302,25 @@ def release_slot(slot_id):
             conn.close()
 
 
+# ---- Standard JSON error handlers (no HTML error pages) ----
+_HTTP_ERROR_CODES = {
+    400: "VALIDATION_ERROR", 404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED",
+    415: "VALIDATION_ERROR", 500: "INTERNAL_ERROR",
+}
+
+
+@app.errorhandler(HTTPException)
+def handle_http_exception(exc):
+    status = exc.code or 500
+    code = _HTTP_ERROR_CODES.get(status, "VALIDATION_ERROR" if status < 500 else "INTERNAL_ERROR")
+    return jsonify({"error": {"code": code, "message": exc.description}}), status
+
+
+@app.errorhandler(Exception)
+def handle_unexpected_exception(exc):
+    app.logger.exception("Unhandled error")
+    return jsonify({"error": {"code": "INTERNAL_ERROR", "message": "Unexpected server error"}}), 500
+
+
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5002, debug=True)
+    app.run(host="0.0.0.0", port=5002, debug=False)
