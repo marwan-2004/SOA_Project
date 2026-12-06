@@ -15,7 +15,7 @@ import java.util.Map;
 
 @WebServlet("/slots")
 public class SlotServlet extends HttpServlet {
-    private static final String DOCTORS_BASE_URL = "http://localhost:5002/api/doctors";
+    private static final String DOCTORS_BASE_URL = AppConfig.url("doctor") + "/api/doctors";
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {

@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 @WebServlet("/login")
 public class LoginServlet extends HttpServlet {
 
-    private static final String LOGIN_URL = "http://localhost:5004/api/patients/login";
+    private static final String LOGIN_URL = AppConfig.url("patient") + "/api/patients/login";
 
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {

@@ -1,0 +1,20 @@
+<%@ page pageEncoding="UTF-8" %>
+<%
+    Object navPatientId = session.getAttribute("patientId");
+    String navName = String.valueOf(session.getAttribute("patientName"))
+            .replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+%>
+<header class="topbar">
+    <a class="brand" href="index.jsp"><%= com.medibook.AppConfig.clinicName() %></a>
+    <nav class="nav-links">
+        <a href="index.jsp">Home</a>
+        <a href="doctors">Doctors</a>
+        <% if (navPatientId != null) { %>
+            <span>Hi, <strong><%= navName %></strong></span>
+            <a href="logout">Logout</a>
+        <% } else { %>
+            <a href="login.jsp">Login</a>
+            <a href="register.jsp">Register</a>
+        <% } %>
+    </nav>
+</header>

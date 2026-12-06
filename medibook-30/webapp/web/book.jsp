@@ -3,20 +3,20 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Review Booking - MediBook-30</title>
+    <title>Review Booking - <%= com.medibook.AppConfig.clinicName() %></title>
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-<header class="topbar"><a class="brand" href="index.jsp">MediBook-30</a><nav class="nav-links"><a href="index.jsp">Home</a><a href="doctors">Doctors</a></nav></header>
+<%@ include file="nav.jspf" %>
 <main class="container"><div class="card" style="max-width:600px;margin:auto">
     <h2>Review appointment</h2>
     <p>Doctor #<%= request.getAttribute("doctorId") %> · Slot #<%= request.getAttribute("slotId") %></p>
     <table><tbody>
-        <tr><th>Consultation fee</th><td><%= request.getAttribute("consultationFee") %> EGP</td></tr>
-        <tr><th>Loyalty discount</th><td>−<%= request.getAttribute("loyaltyDiscount") %> EGP</td></tr>
-        <tr><th>Insurance coverage</th><td>−<%= request.getAttribute("insuranceCovered") %> EGP</td></tr>
-        <tr><th>Booking fee</th><td><%= request.getAttribute("bookingFee") %> EGP</td></tr>
-        <tr><th>Total due</th><td><strong><%= request.getAttribute("total") %> EGP</strong></td></tr>
+        <tr><th>Consultation fee</th><td><%= request.getAttribute("consultationFee") %> <%= com.medibook.AppConfig.currency() %></td></tr>
+        <tr><th>Loyalty discount</th><td>−<%= request.getAttribute("loyaltyDiscount") %> <%= com.medibook.AppConfig.currency() %></td></tr>
+        <tr><th>Insurance coverage</th><td>−<%= request.getAttribute("insuranceCovered") %> <%= com.medibook.AppConfig.currency() %></td></tr>
+        <tr><th>Booking fee</th><td><%= request.getAttribute("bookingFee") %> <%= com.medibook.AppConfig.currency() %></td></tr>
+        <tr><th>Total due</th><td><strong><%= request.getAttribute("total") %> <%= com.medibook.AppConfig.currency() %></strong></td></tr>
     </tbody></table>
     <form action="book" method="post">
         <input type="hidden" name="doctorId" value="<%= request.getAttribute("doctorId") %>">

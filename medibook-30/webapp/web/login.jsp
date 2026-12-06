@@ -3,18 +3,11 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Patient Login - MediBook-30</title>
+    <title>Patient Login - <%= com.medibook.AppConfig.clinicName() %></title>
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-    <header class="topbar">
-        <a class="brand" href="index.jsp">MediBook-30</a>
-        <nav class="nav-links">
-            <a href="index.jsp">Home</a>
-            <a href="doctors">Doctors</a>
-            <a href="register.jsp">Register</a>
-        </nav>
-    </header>
+    <%@ include file="nav.jspf" %>
 
     <main class="container">
         <div class="card" style="max-width: 460px; margin: 0 auto;">
