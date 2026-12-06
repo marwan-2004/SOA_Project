@@ -79,6 +79,25 @@ def health():
     return jsonify({"service": "billing", "status": "UP"}), 200
 
 
+@app.route("/api/billing/plans", methods=["GET"])
+def list_plans():
+    conn = cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT plan_code, plan_name, coverage_percent, max_coverage FROM insurance_plans ORDER BY plan_code")
+        return jsonify([{"plan_code": r["plan_code"], "plan_name": r["plan_name"],
+                         "coverage_percent": float(r["coverage_percent"]), "max_coverage": float(r["max_coverage"])}
+                        for r in cursor.fetchall()]), 200
+    except mysql.connector.Error:
+        return error_response("SERVICE_UNAVAILABLE", "Billing database is unavailable", 503)
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
 @app.route("/api/billing/plans/<plan_code>", methods=["GET"])
 def get_plan(plan_code):
     conn = cursor = None

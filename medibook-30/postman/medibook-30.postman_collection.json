@@ -1530,6 +1530,38 @@
       "name": "03 Billing (5003)",
       "item": [
         {
+          "name": "List plans [200]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Body is JSON', function () { pm.response.to.be.json; });"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:5003/api/billing/plans",
+              "protocol": "http",
+              "host": [
+                "localhost"
+              ],
+              "port": "5003",
+              "path": [
+                "api",
+                "billing",
+                "plans"
+              ]
+            }
+          }
+        },
+        {
           "name": "Get plan BASIC [200]",
           "event": [
             {
