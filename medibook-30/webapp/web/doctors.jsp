@@ -6,22 +6,13 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Doctors - MediBook-30</title>
+    <title>Doctors - <%= com.medibook.AppConfig.clinicName() %></title>
     <link rel="stylesheet" href="css/style.css">
 </head>
 
 <body>
 
-    <header class="topbar">
-        <a class="brand" href="index.jsp">MediBook-30</a>
-
-        <nav class="nav-links">
-            <a href="index.jsp">Home</a>
-            <a href="doctors">Doctors</a>
-            <a href="login.jsp">Login</a>
-            <a href="register.jsp">Register</a>
-        </nav>
-    </header>
+    <%@ include file="nav.jspf" %>
 
     <main class="container">
 
@@ -60,7 +51,7 @@
                     type="text"
                     name="specialty"
                     value="<%= specialty != null ? specialty : "" %>"
-                    placeholder="Filter by specialty (e.g. Cardiology)"
+                    placeholder="Filter by specialty"
                     style="max-width: 280px;"
                 >
 

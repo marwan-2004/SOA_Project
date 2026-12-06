@@ -3,16 +3,23 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>MediBook-30</title>
+    <title><%= com.medibook.AppConfig.clinicName() %></title>
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-    <h1>MediBook-30 Clinic System</h1>
-    <ul>
-        <li><a href="health">System Health (JSON)</a></li>
-        <li><a href="register.jsp">Patient Registration</a></li>
-        <li><a href="login.jsp">Patient Login</a></li>
-        <li><a href="doctors">Doctors & Slots (login required)</a></li>
-    </ul>
+    <%@ include file="nav.jspf" %>
+    <main class="container">
+        <div class="card" style="max-width: 560px; margin: 0 auto;">
+            <h2><%= com.medibook.AppConfig.clinicName() %> Clinic System</h2>
+            <p>Book clinic appointments online.</p>
+            <div class="inline-actions">
+                <a class="btn" href="doctors">Doctors &amp; Slots</a>
+                <a class="btn btn-secondary" href="register.jsp">Patient Registration</a>
+                <a class="btn btn-secondary" href="login.jsp">Patient Login</a>
+                <a class="btn btn-secondary" href="health">System Health (JSON)</a>
+            </div>
+            <p class="muted">Doctors &amp; Slots requires you to log in.</p>
+        </div>
+    </main>
 </body>
 </html>

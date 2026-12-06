@@ -3,10 +3,11 @@
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Request Error - MediBook-30</title>
+    <title>Request Error - <%= com.medibook.AppConfig.clinicName() %></title>
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+    <%@ include file="nav.jspf" %>
     <%
         String message = (String) request.getAttribute("errorMessage");
         if (message == null) message = "Please try again later.";
