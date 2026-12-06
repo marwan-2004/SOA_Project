@@ -7,7 +7,7 @@ LOYALTY_THRESHOLD = 3 + (TEAM_NUMBER % 3) # 3
 LOYALTY_DISCOUNT_RATE = 0.10              # 10%
 
 DB_CONFIG = {
-    "host": os.getenv("DB_HOST", "localhost"),
+    "host": os.getenv("DB_HOST", "127.0.0.1"),
     "port": int(os.getenv("DB_PORT", 3306)),
     "user": os.getenv("DB_USER", "clinic_user"),
     "password": os.getenv("DB_PASSWORD", ""),
@@ -15,11 +15,11 @@ DB_CONFIG = {
 }
 
 SERVICE_URLS = {
-    "appointment": "http://localhost:5001",
-    "doctor": "http://localhost:5002",
-    "billing": "http://localhost:5003",
-    "patient": "http://localhost:5004",
-    "notification": "http://localhost:5005",
+    "appointment": "http://127.0.0.1:5001",
+    "doctor": "http://127.0.0.1:5002",
+    "billing": "http://127.0.0.1:5003",
+    "patient": "http://127.0.0.1:5004",
+    "notification": "http://127.0.0.1:5005",
 }
 
 REQUEST_TIMEOUT = 10
