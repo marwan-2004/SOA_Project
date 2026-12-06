@@ -2,6 +2,8 @@
 
 IS434 Service-Oriented Architecture project. One Java JSP/Servlet web app plus five Python Flask microservices sharing one MySQL database (`clinic_system`). Approach: **hand-written SQL with `mysql-connector-python`** (not the Lab 08 SQLAlchemy option).
 
+**Repository:** https://github.com/marwan-2004/SOA_Project (the project is in the `medibook-30/` folder)
+
 ## Team
 | # | Name | Student ID | Main contribution (from the Git history) |
 |---|---|---|---|
