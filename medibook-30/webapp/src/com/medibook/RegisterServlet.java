@@ -39,19 +39,28 @@ public class RegisterServlet extends HttpServlet {
         try {
             ApiClient.ApiResponse res = ApiClient.sendRequest(
                 "POST",
-                "http://localhost:5004/api/patients/register",
+                AppConfig.url("patient") + "/api/patients/register",
                 json.toString()
             );
             if (res.statusCode == 201) {
-                req.setAttribute("success", "Registered successfully! Response: " + res.body);
+                req.setAttribute("success", "Registered successfully! Welcome, " + jsonValue(res.body, "name")
+                        + " (Patient ID: " + jsonValue(res.body, "patient_id") + ").");
             } else {
-                req.setAttribute("error", "Registration failed (" + res.statusCode + "): " + res.body);
+                String msg = jsonValue(res.body, "message");
+                req.setAttribute("error", msg.isEmpty() ? "Registration failed (HTTP " + res.statusCode + ")." : msg);
             }
         } catch (IOException e) {
             req.setAttribute("error", "Patient service is unreachable: " + e.getMessage());
         }
 
         req.getRequestDispatcher("/register.jsp").forward(req, resp);
+    }
+
+    private String jsonValue(String json, String key) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("\"" + java.util.regex.Pattern.quote(key) + "\"\\s*:\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^,}\\s]+))")
+                .matcher(json == null ? "" : json);
+        return m.find() ? (m.group(1) != null ? m.group(1) : m.group(2)) : "";
     }
 
     private String toJsonString(String value) {

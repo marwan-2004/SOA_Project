@@ -13,8 +13,9 @@ import java.util.regex.Pattern;
 
 @WebServlet("/book")
 public class BookAppointmentServlet extends HttpServlet {
-    private static final String BILLING = "http://localhost:5003/api/billing/quote";
-    private static final String BOOKING = "http://localhost:5001/api/appointments/book";
+    private static final String BILLING = AppConfig.url("billing") + "/api/billing/quote";
+    private static final String SLOTS = AppConfig.url("doctor") + "/api/slots/";
+    private static final String BOOKING = AppConfig.url("appointment") + "/api/appointments/book";
 
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
@@ -29,6 +30,15 @@ public class BookAppointmentServlet extends HttpServlet {
             return;
         }
         try {
+            ApiClient.ApiResponse slot = ApiClient.sendRequest("GET", SLOTS + slotId, null);
+            if (slot.statusCode == 404) {
+                showError(req, resp, "That slot does not exist.");
+                return;
+            }
+            if (slot.statusCode == 200 && !"AVAILABLE".equals(value(slot.body, "status"))) {
+                showError(req, resp, "Sorry, that slot has just been booked. Please choose another one.");
+                return;
+            }
             ApiClient.ApiResponse quote = ApiClient.postJson(BILLING,
                     "{\"patient_id\":" + session.getAttribute("patientId") + ",\"doctor_id\":" + doctorId + "}");
             if (quote.statusCode != 200) {

@@ -20,11 +20,11 @@ public class HealthServlet extends HttpServlet {
         json.append("{\n");
         json.append("  \"webapp\": \"UP\",\n");
         json.append("  \"services\": {\n");
-        json.append("    \"appointment\": ").append(checkService("http://localhost:5001/health")).append(",\n");
-        json.append("    \"doctor\": ").append(checkService("http://localhost:5002/health")).append(",\n");
-        json.append("    \"billing\": ").append(checkService("http://localhost:5003/health")).append(",\n");
-        json.append("    \"patient\": ").append(checkService("http://localhost:5004/health")).append(",\n");
-        json.append("    \"notification\": ").append(checkService("http://localhost:5005/health")).append("\n");
+        json.append("    \"appointment\": ").append(checkService(AppConfig.url("appointment") + "/health")).append(",\n");
+        json.append("    \"doctor\": ").append(checkService(AppConfig.url("doctor") + "/health")).append(",\n");
+        json.append("    \"billing\": ").append(checkService(AppConfig.url("billing") + "/health")).append(",\n");
+        json.append("    \"patient\": ").append(checkService(AppConfig.url("patient") + "/health")).append(",\n");
+        json.append("    \"notification\": ").append(checkService(AppConfig.url("notification") + "/health")).append("\n");
         json.append("  }\n");
         json.append("}");
 
