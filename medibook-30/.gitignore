@@ -2,3 +2,7 @@ __pycache__/
 *.pyc
 *.class
 .env
+
+# local test database (this laptop only)
+.local-db/
+.local-tomcat/
