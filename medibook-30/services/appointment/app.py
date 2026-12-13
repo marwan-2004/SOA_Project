@@ -1,4 +1,5 @@
 from datetime import datetime
+import time
 from werkzeug.exceptions import HTTPException
 from flask import Flask, jsonify, request
 import mysql.connector
@@ -17,7 +18,7 @@ def get_db_connection():
 
 
 def format_ts(value):
-    return value.isoformat(sep=" ", timespec="seconds") if isinstance(value, datetime) else str(value) if value else None
+    return value.strftime("%Y-%m-%d") if isinstance(value, datetime) else str(value) if value else None
 
 
 def serialize(row):
@@ -36,31 +37,73 @@ def call_get(service, path):
         return None, error_response("NOT_FOUND", f"Record not found in {service} service", 404)
     if response.status_code != 200:
         return None, error_response("SERVICE_UNAVAILABLE", f"{service.title()} service failed", 503)
-    return response.json(), None
-
-
-def release_slot(slot_id):
     try:
-        requests.put(f"{SERVICE_URLS['doctor']}/api/slots/{slot_id}/release", timeout=REQUEST_TIMEOUT)
-    except requests.RequestException:
-        pass
+        return response.json(), None
+    except ValueError:
+        return None, error_response("SERVICE_UNAVAILABLE", f"{service.title()} service sent an invalid reply", 503)
+
+
+def release_slot(slot_id, attempts=3):
+    """Compensation: free a reserved slot. Returns False (and logs) if it could not be done."""
+    for attempt in range(attempts):
+        try:
+            response = requests.put(f"{SERVICE_URLS['doctor']}/api/slots/{slot_id}/release", timeout=REQUEST_TIMEOUT)
+            # 409 INVALID_STATUS means the slot is already AVAILABLE, which is what we want
+            if response.status_code in (200, 409):
+                return True
+            app.logger.error("Release of slot %s returned HTTP %s", slot_id, response.status_code)
+        except requests.RequestException as exc:
+            app.logger.error("Release of slot %s failed: %s", slot_id, exc)
+        if attempt < attempts - 1:
+            time.sleep(0.5)
+    app.logger.critical("MANUAL FIX NEEDED: slot %s is still BOOKED", slot_id)
+    return False
 
 
 def cancel_saved_appointment(appointment_id):
+    """Compensation: mark the appointment CANCELLED. Returns False (and logs) if it could not be done."""
     conn = cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
         cursor.execute("UPDATE appointments SET status='CANCELLED' WHERE appointment_id=%s", (appointment_id,))
         conn.commit()
-    except mysql.connector.Error:
-        if conn:
-            conn.rollback()
+        return True
+    except mysql.connector.Error as exc:
+        app.logger.critical("MANUAL FIX NEEDED: appointment %s could not be cancelled: %s", appointment_id, exc)
+        return False
     finally:
         if cursor:
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+
+
+def has_confirmed_appointment(slot_id):
+    conn = cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1 FROM appointments WHERE slot_id=%s AND status='CONFIRMED' LIMIT 1", (slot_id,))
+        return cursor.fetchone() is not None
+    except mysql.connector.Error:
+        return True  # unknown: do not free a slot that may belong to somebody
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+def fail_booking(reason, slot_id, appointment_id=None):
+    released = release_slot(slot_id)
+    cancelled = cancel_saved_appointment(appointment_id) if appointment_id else True
+    if released and cancelled:
+        outcome = "the booking was rolled back"
+    else:
+        outcome = "the booking could not be fully rolled back, please contact the clinic"
+        outcome += f" (slot {slot_id}" + (f", appointment {appointment_id})" if appointment_id else ")")
+    return error_response("SERVICE_UNAVAILABLE", f"{reason}; {outcome}", 503)
 
 
 @app.route("/health", methods=["GET"])
@@ -83,6 +126,8 @@ def book_appointment():
     reason = data.get("reason")
     if not isinstance(reason, str) or not reason.strip():
         return error_response("VALIDATION_ERROR", "reason is required", 400)
+    if len(reason.strip()) > 255:
+        return error_response("VALIDATION_ERROR", "reason must be at most 255 characters", 400)
 
     patient, error = call_get("patient", f"/api/patients/{patient_id}")
     if error:
@@ -95,8 +140,14 @@ def book_appointment():
 
     try:
         reserve = requests.put(f"{SERVICE_URLS['doctor']}/api/slots/{slot_id}/reserve", timeout=REQUEST_TIMEOUT)
-    except requests.RequestException:
+    except requests.ConnectionError:
         return error_response("SERVICE_UNAVAILABLE", "Doctor service is unavailable while reserving the slot", 503)
+    except requests.RequestException:
+        # Timed out: the reservation may have happened anyway. Undo it only if the slot was free
+        # before this request and no confirmed appointment uses it.
+        if slot.get("status") == "AVAILABLE" and not has_confirmed_appointment(slot_id):
+            release_slot(slot_id)
+        return error_response("SERVICE_UNAVAILABLE", "Doctor service timed out while reserving the slot", 503)
     if reserve.status_code == 409:
         return error_response("SLOT_NOT_AVAILABLE", f"Slot {slot_id} is already booked", 409)
     if reserve.status_code == 404:
@@ -104,44 +155,43 @@ def book_appointment():
     if reserve.status_code != 200:
         return error_response("SERVICE_UNAVAILABLE", "Doctor service could not reserve the slot", 503)
 
-    conn = cursor = None
+    # The slot is reserved from here on: every failure below must undo it.
+    appointment_id = None
     try:
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute("INSERT INTO appointments (patient_id, doctor_id, slot_id, reason, status) VALUES (%s,%s,%s,%s,'CONFIRMED')",
-                       (patient_id, doctor_id, slot_id, reason.strip()))
-        conn.commit()
-        appointment_id = cursor.lastrowid
-        cursor.execute("SELECT * FROM appointments WHERE appointment_id=%s", (appointment_id,))
-        appointment = serialize(cursor.fetchone())
-    except mysql.connector.Error:
-        if conn:
-            conn.rollback()
-        release_slot(slot_id)
-        return error_response("SERVICE_UNAVAILABLE", "Could not save appointment", 503)
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
+        conn = cursor = None
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("INSERT INTO appointments (patient_id, doctor_id, slot_id, reason, status) VALUES (%s,%s,%s,%s,'CONFIRMED')",
+                           (patient_id, doctor_id, slot_id, reason.strip()))
+            conn.commit()
+            appointment_id = cursor.lastrowid
+        finally:
+            if cursor:
+                cursor.close()
+            if conn and conn.is_connected():
+                conn.close()
 
-    try:
         invoice_response = requests.post(f"{SERVICE_URLS['billing']}/api/billing/invoices", json={
             "appointment_id": appointment_id, "patient_id": patient_id, "doctor_id": doctor_id
         }, timeout=REQUEST_TIMEOUT)
-    except requests.RequestException:
-        invoice_response = None
-    if invoice_response is None or invoice_response.status_code != 201:
-        release_slot(slot_id)
-        cancel_saved_appointment(appointment_id)
-        return error_response("SERVICE_UNAVAILABLE", "Billing could not create the invoice; booking was rolled back", 503)
-    invoice = invoice_response.json()
+        if invoice_response.status_code != 201:
+            return fail_booking("Billing could not create the invoice", slot_id, appointment_id)
+        body = invoice_response.json()
+        invoice = {key: body[key] for key in ("total", "insurance_covered", "booking_fee")}
+    except mysql.connector.Error as exc:
+        app.logger.error("Could not save appointment: %s", exc)
+        return fail_booking("Could not save the appointment", slot_id, appointment_id)
+    except Exception:
+        app.logger.exception("Booking failed after the slot was reserved")
+        return fail_booking("Billing is unavailable" if appointment_id else "Could not save the appointment",
+                            slot_id, appointment_id)
 
     doctor, _ = call_get("doctor", f"/api/doctors/{doctor_id}")
     notification = "FAILED"
     try:
         sent = requests.post(f"{SERVICE_URLS['notification']}/api/notifications/send",
-                             json={"appointment_id": appointment_id, "type": "CONFIRMED"}, timeout=30)
+                             json={"appointment_id": appointment_id, "type": "CONFIRMED"}, timeout=REQUEST_TIMEOUT)
         if sent.status_code == 201:
             notification = "SENT"
     except requests.RequestException:
@@ -149,7 +199,7 @@ def book_appointment():
     return jsonify({"appointment_id": appointment_id, "status": "CONFIRMED",
                     "doctor": {"doctor_id": doctor_id, "name": doctor.get("name") if doctor else "", "room": doctor.get("room") if doctor else ""},
                     "slot": {"slot_id": slot_id, "slot_date": slot["slot_date"], "start_time": slot["start_time"]},
-                    "invoice": {"total": invoice["total"], "insurance_covered": invoice["insurance_covered"], "booking_fee": invoice["booking_fee"]},
+                    "invoice": invoice,
                     "notification": notification}), 201
 
 
@@ -205,6 +255,12 @@ def handle_http_exception(exc):
     status = exc.code or 500
     code = _HTTP_ERROR_CODES.get(status, "VALIDATION_ERROR" if status < 500 else "INTERNAL_ERROR")
     return jsonify({"error": {"code": code, "message": exc.description}}), status
+
+
+@app.errorhandler(mysql.connector.Error)
+def handle_database_error(exc):
+    app.logger.error("Database error: %s", exc)
+    return jsonify({"error": {"code": "SERVICE_UNAVAILABLE", "message": "Database is unavailable"}}), 503
 
 
 @app.errorhandler(Exception)
