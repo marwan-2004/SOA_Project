@@ -53,7 +53,7 @@ public class SlotServlet extends HttpServlet {
             if (apiResp.statusCode != 200) {
                 resp.setStatus(apiResp.statusCode);
                 String message = apiResp.statusCode >= 500 ? null
-                        : DoctorsServlet.extractJsonValue(apiResp.body, "message");
+                        : Json.errorMessage(apiResp.body, null);
                 req.setAttribute("errorMessage", message != null ? message
                         : "The doctor service could not load available slots. Please try again later.");
                 req.getRequestDispatcher("/error.jsp").forward(req, resp);

@@ -12,6 +12,7 @@ DB_CONFIG = {
     "user": os.getenv("DB_USER", "clinic_user"),
     "password": os.getenv("DB_PASSWORD", ""),
     "database": "clinic_system",
+    "connection_timeout": 3,
 }
 
 SERVICE_URLS = {
@@ -22,4 +23,4 @@ SERVICE_URLS = {
     "notification": "http://127.0.0.1:5005",
 }
 
-REQUEST_TIMEOUT = 10
+REQUEST_TIMEOUT = 3

@@ -14,7 +14,12 @@ if (Test-Path $app) { Remove-Item -Recurse -Force $app }
 Copy-Item "$root\webapp\web" $app -Recurse
 New-Item -ItemType Directory -Force "$app\WEB-INF\classes" | Out-Null
 $sources = Get-ChildItem "$root\webapp\src" -Recurse -Filter *.java | ForEach-Object FullName
-& "$jdk\bin\javac.exe" -encoding UTF-8 -cp "$tomcat\lib\servlet-api.jar" -d "$app\WEB-INF\classes" $sources
+# libraries the app ships with (Tomcat already provides the servlet API)
+New-Item -ItemType Directory -Force "$app\WEB-INF\lib" | Out-Null
+$libs = @(Get-ChildItem "$root\webapp\lib" -Filter *.jar | Where-Object { $_.Name -ne "servlet-api.jar" })
+$libs | Copy-Item -Destination "$app\WEB-INF\lib"
+$classpath = (@("$tomcat\lib\servlet-api.jar") + $libs.FullName) -join ";"
+& "$jdk\bin\javac.exe" -encoding UTF-8 -cp $classpath -d "$app\WEB-INF\classes" $sources
 if ($LASTEXITCODE -ne 0) { Write-Host "[FAIL] compile error" -ForegroundColor Red; exit 1 }
 Get-ChildItem "$root\webapp\src" -File | Where-Object { $_.Extension -ne ".java" } | Copy-Item -Destination "$app\WEB-INF\classes"
 Write-Host "[ OK ] web app compiled and deployed"

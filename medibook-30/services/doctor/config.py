@@ -12,6 +12,7 @@ DB_CONFIG = {
     "user": os.getenv("DB_USER", "clinic_user"),
     "password": os.getenv("DB_PASSWORD", ""),
     "database": "clinic_system",
+    "connection_timeout": 3,
 }
 
 SERVICE_URLS = {

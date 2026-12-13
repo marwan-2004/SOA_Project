@@ -150,7 +150,8 @@ def register_patient():
     except mysql.connector.Error as err:
         if conn:
             conn.rollback()
-        return error_response("DATABASE_ERROR", f"Database error: {err}", 500)
+        app.logger.error("Database error: %s", err)
+        return error_response("SERVICE_UNAVAILABLE", "Patient database is unavailable", 503)
     finally:
         if cursor:
             cursor.close()
@@ -193,7 +194,8 @@ def login_patient():
         }), 200
 
     except mysql.connector.Error as err:
-        return error_response("DATABASE_ERROR", f"Database error: {err}", 500)
+        app.logger.error("Database error: %s", err)
+        return error_response("SERVICE_UNAVAILABLE", "Patient database is unavailable", 503)
     finally:
         if cursor:
             cursor.close()
@@ -223,7 +225,8 @@ def get_patient(patient_id):
         return jsonify(serialize_patient(patient)), 200
 
     except mysql.connector.Error as err:
-        return error_response("DATABASE_ERROR", f"Database error: {err}", 500)
+        app.logger.error("Database error: %s", err)
+        return error_response("SERVICE_UNAVAILABLE", "Patient database is unavailable", 503)
     finally:
         if cursor:
             cursor.close()
@@ -265,7 +268,8 @@ def increment_visits(patient_id):
     except mysql.connector.Error as err:
         if conn:
             conn.rollback()
-        return error_response("DATABASE_ERROR", f"Database error: {err}", 500)
+        app.logger.error("Database error: %s", err)
+        return error_response("SERVICE_UNAVAILABLE", "Patient database is unavailable", 503)
     finally:
         if cursor:
             cursor.close()
@@ -285,6 +289,12 @@ def handle_http_exception(exc):
     status = exc.code or 500
     code = _HTTP_ERROR_CODES.get(status, "VALIDATION_ERROR" if status < 500 else "INTERNAL_ERROR")
     return jsonify({"error": {"code": code, "message": exc.description}}), status
+
+
+@app.errorhandler(mysql.connector.Error)
+def handle_database_error(exc):
+    app.logger.error("Database error: %s", exc)
+    return jsonify({"error": {"code": "SERVICE_UNAVAILABLE", "message": "Database is unavailable"}}), 503
 
 
 @app.errorhandler(Exception)

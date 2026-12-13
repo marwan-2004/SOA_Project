@@ -20,7 +20,10 @@ def get_json(service, path):
         return None, error_response("NOT_FOUND", "Appointment or related record not found", 404)
     if response.status_code != 200:
         return None, error_response("SERVICE_UNAVAILABLE", f"{service.title()} service failed", 503)
-    return response.json(), None
+    try:
+        return response.json(), None
+    except ValueError:
+        return None, error_response("SERVICE_UNAVAILABLE", f"{service.title()} service sent an invalid reply", 503)
 
 
 @app.route("/health", methods=["GET"])
@@ -52,18 +55,27 @@ def send_notification():
     if error:
         return error
 
-    amount = ""
+    total = None
     if kind == "CONFIRMED":
         invoice, error = get_json("billing", f"/api/billing/invoices/{appointment_id}")
         if error:
             return error
-        amount = f" Amount due: {float(invoice['total']):.2f} EGP."
+        total = f"{float(invoice['total']):.2f}"
+
     status_word = kind.lower()
-    message = (f"Dear {patient['name']}, your appointment with {doctor['name']} is {status_word} for "
-               f"{slot['slot_date']} at {slot['start_time']}, room {doctor.get('room') or 'TBA'}.{amount}")
-    email = f"Subject: [{CLINIC_NAME}] Appointment #{appointment_id} {status_word}. {message}"
-    sms = f"{CLINIC_NAME}: Appt #{appointment_id} {status_word} {slot['slot_date']} {slot['start_time']}.{amount}"
-    print(f"EMAIL TO: {patient['email']}\n{email}\n\nSMS TO: {patient['phone']} | {sms}", flush=True)
+    room = doctor.get("room") or "TBA"
+    subject = f"[{CLINIC_NAME}] Appointment #{appointment_id} {status_word}"
+    if kind == "CONFIRMED":
+        body = (f"Dear {patient['name']}, your appointment with {doctor['name']} is on "
+                f"{slot['slot_date']} at {slot['start_time']}, room {room}. Amount due: {total} EGP.")
+    else:
+        body = (f"Dear {patient['name']}, your appointment with {doctor['name']} on "
+                f"{slot['slot_date']} at {slot['start_time']}, room {room}, has been {status_word}.")
+    email = f"Subject: {subject}\nBody: {body}"
+    sms = f"{CLINIC_NAME}: Appt #{appointment_id} {status_word} {slot['slot_date']} {slot['start_time']}."
+    if total:
+        sms += f" Pay {total} EGP."
+    print(f"EMAIL TO: {patient['email']}\n{email}\nSMS TO: {patient['phone']} | {sms}\n", flush=True)
 
     conn = cursor = None
     try:
@@ -100,7 +112,7 @@ def list_notifications():
         rows = cursor.fetchall()
         for row in rows:
             if row.get("sent_at"):
-                row["sent_at"] = row["sent_at"].isoformat(sep=" ", timespec="seconds")
+                row["sent_at"] = row["sent_at"].strftime("%Y-%m-%d")
         return jsonify(rows), 200
     except mysql.connector.Error:
         return error_response("SERVICE_UNAVAILABLE", "Notification database is unavailable", 503)
@@ -123,6 +135,12 @@ def handle_http_exception(exc):
     status = exc.code or 500
     code = _HTTP_ERROR_CODES.get(status, "VALIDATION_ERROR" if status < 500 else "INTERNAL_ERROR")
     return jsonify({"error": {"code": code, "message": exc.description}}), status
+
+
+@app.errorhandler(mysql.connector.Error)
+def handle_database_error(exc):
+    app.logger.error("Database error: %s", exc)
+    return jsonify({"error": {"code": "SERVICE_UNAVAILABLE", "message": "Database is unavailable"}}), 503
 
 
 @app.errorhandler(Exception)

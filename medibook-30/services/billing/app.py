@@ -30,7 +30,10 @@ def fetch_json(url):
         return None, error_response("NOT_FOUND", "Patient or doctor not found", 404)
     if response.status_code != 200:
         return None, error_response("SERVICE_UNAVAILABLE", "A required service failed", 503)
-    return response.json(), None
+    try:
+        return response.json(), None
+    except ValueError:
+        return None, error_response("SERVICE_UNAVAILABLE", "A required service sent an invalid reply", 503)
 
 
 def calculate(patient_id, doctor_id):
@@ -185,7 +188,7 @@ def get_invoice(appointment_id):
         row = cursor.fetchone()
         if not row:
             return error_response("NOT_FOUND", "Invoice not found", 404)
-        return jsonify({key: (float(value) if isinstance(value, Decimal) else value.isoformat(sep=" ", timespec="seconds") if hasattr(value, "isoformat") and key == "created_at" else value) for key, value in row.items()}), 200
+        return jsonify({key: (float(value) if isinstance(value, Decimal) else value.strftime("%Y-%m-%d") if hasattr(value, "isoformat") and key == "created_at" else value) for key, value in row.items()}), 200
     except mysql.connector.Error:
         return error_response("SERVICE_UNAVAILABLE", "Billing database is unavailable", 503)
     finally:
@@ -207,6 +210,12 @@ def handle_http_exception(exc):
     status = exc.code or 500
     code = _HTTP_ERROR_CODES.get(status, "VALIDATION_ERROR" if status < 500 else "INTERNAL_ERROR")
     return jsonify({"error": {"code": code, "message": exc.description}}), status
+
+
+@app.errorhandler(mysql.connector.Error)
+def handle_database_error(exc):
+    app.logger.error("Database error: %s", exc)
+    return jsonify({"error": {"code": "SERVICE_UNAVAILABLE", "message": "Database is unavailable"}}), 503
 
 
 @app.errorhandler(Exception)

@@ -1,13 +1,22 @@
 package com.medibook;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 
 public class ApiClient {
+
+    // Connect fails fast; the overall wait is longer because a booking chains several 3-second service calls.
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(3);
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
+    private static final HttpClient HTTP = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .connectTimeout(CONNECT_TIMEOUT)
+            .build();
 
     public static class ApiResponse {
         public final int statusCode;
@@ -20,31 +29,23 @@ public class ApiClient {
     }
 
     public static ApiResponse sendRequest(String method, String targetUrl, String jsonBody) throws IOException {
-        URL url = new URL(targetUrl);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(10000);
-        conn.setReadTimeout(60000);
-        conn.setRequestProperty("Accept", "application/json");
-
-        if (jsonBody != null) {
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            byte[] out = jsonBody.getBytes(StandardCharsets.UTF_8);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(out);
-            }
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(targetUrl))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Accept", "application/json");
+        if (jsonBody == null) {
+            request.method(method, HttpRequest.BodyPublishers.noBody());
+        } else {
+            request.header("Content-Type", "application/json; charset=UTF-8")
+                    .method(method, HttpRequest.BodyPublishers.ofString(jsonBody, StandardCharsets.UTF_8));
         }
-
-        int status = conn.getResponseCode();
-        InputStream stream = (status >= 200 && status < 400) ? conn.getInputStream() : conn.getErrorStream();
-        String responseBody = "";
-        if (stream != null) {
-            responseBody = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
-            stream.close();
+        try {
+            HttpResponse<String> response = HTTP.send(request.build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return new ApiResponse(response.statusCode(), response.body());
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Request interrupted", ex);
         }
-        conn.disconnect();
-        return new ApiResponse(status, responseBody);
     }
 
     public static ApiResponse get(String targetUrl) throws IOException {

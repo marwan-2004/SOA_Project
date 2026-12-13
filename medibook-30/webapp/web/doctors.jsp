@@ -108,7 +108,8 @@
                             </td>
 
                             <td>
-                                <%= doc.getOrDefault("consultation_fee", "") %>
+                                <% String fee = doc.getOrDefault("consultation_fee", ""); %>
+                                <%= fee.isEmpty() ? "" : String.format(java.util.Locale.US, "%.2f", Double.parseDouble(fee)) + " " + com.medibook.AppConfig.currency() %>
                             </td>
 
                             <td>
