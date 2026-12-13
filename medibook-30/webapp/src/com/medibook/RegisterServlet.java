@@ -1,5 +1,6 @@
 package com.medibook;
 
+import com.google.gson.JsonObject;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -25,47 +26,32 @@ public class RegisterServlet extends HttpServlet {
         String password = req.getParameter("password");
         String planCode = req.getParameter("insurance_plan_code");
 
-        StringBuilder json = new StringBuilder();
-        json.append("{");
-        json.append("\"name\":").append(toJsonString(name)).append(",");
-        json.append("\"email\":").append(toJsonString(email)).append(",");
-        json.append("\"phone\":").append(toJsonString(phone)).append(",");
-        json.append("\"password\":").append(toJsonString(password));
+        JsonObject patient = new JsonObject();
+        patient.addProperty("name", name);
+        patient.addProperty("email", email);
+        patient.addProperty("phone", phone);
+        patient.addProperty("password", password);
         if (planCode != null && !planCode.trim().isEmpty()) {
-            json.append(",\"insurance_plan_code\":").append(toJsonString(planCode.trim().toUpperCase()));
+            patient.addProperty("insurance_plan_code", planCode.trim().toUpperCase());
         }
-        json.append("}");
 
         try {
             ApiClient.ApiResponse res = ApiClient.sendRequest(
                 "POST",
                 AppConfig.url("patient") + "/api/patients/register",
-                json.toString()
+                patient.toString()
             );
             if (res.statusCode == 201) {
-                req.setAttribute("success", "Registered successfully! Welcome, " + jsonValue(res.body, "name")
-                        + " (Patient ID: " + jsonValue(res.body, "patient_id") + ").");
+                JsonObject created = Json.object(res.body);
+                req.setAttribute("success", "Registered successfully! Welcome, " + Json.text(created, "name")
+                        + " (Patient ID: " + Json.text(created, "patient_id") + ").");
             } else {
-                String msg = jsonValue(res.body, "message");
-                req.setAttribute("error", msg.isEmpty() ? "Registration failed (HTTP " + res.statusCode + ")." : msg);
+                req.setAttribute("error", Json.errorMessage(res.body, "Registration failed (HTTP " + res.statusCode + ")."));
             }
         } catch (IOException e) {
             req.setAttribute("error", "Patient service is unreachable: " + e.getMessage());
         }
 
         req.getRequestDispatcher("/register.jsp").forward(req, resp);
-    }
-
-    private String jsonValue(String json, String key) {
-        java.util.regex.Matcher m = java.util.regex.Pattern
-                .compile("\"" + java.util.regex.Pattern.quote(key) + "\"\\s*:\\s*(?:\"((?:[^\"\\\\]|\\\\.)*)\"|([^,}\\s]+))")
-                .matcher(json == null ? "" : json);
-        return m.find() ? (m.group(1) != null ? m.group(1) : m.group(2)) : "";
-    }
-
-    private String toJsonString(String value) {
-        if (value == null) return "null";
-        String escaped = value.replace("\\", "\\\\").replace("\"", "\\\"");
-        return "\"" + escaped + "\"";
     }
 }

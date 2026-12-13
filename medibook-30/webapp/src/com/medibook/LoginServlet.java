@@ -1,5 +1,6 @@
 package com.medibook;
 
+import com.google.gson.JsonObject;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -7,8 +8,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @WebServlet("/login")
 public class LoginServlet extends HttpServlet {
@@ -29,17 +28,16 @@ public class LoginServlet extends HttpServlet {
             return;
         }
 
-        String jsonPayload = "{"
-                + "\"email\":\"" + escapeJson(email.trim()) + "\","
-                + "\"password\":\"" + escapeJson(password) + "\""
-                + "}";
-
+        JsonObject credentials = new JsonObject();
+        credentials.addProperty("email", email.trim());
+        credentials.addProperty("password", password);
         try {
-            ApiClient.ApiResponse apiResp = ApiClient.postJson(LOGIN_URL, jsonPayload);
+            ApiClient.ApiResponse apiResp = ApiClient.postJson(LOGIN_URL, credentials.toString());
 
             if (apiResp.statusCode == 200) {
-                String patientId = extractJsonValue(apiResp.body, "patient_id");
-                String patientName = extractJsonValue(apiResp.body, "name");
+                JsonObject patient = Json.object(apiResp.body);
+                String patientId = Json.text(patient, "patient_id");
+                String patientName = Json.text(patient, "name");
 
                 HttpSession session = req.getSession(true);
                 session.setAttribute("patientId", patientId);
@@ -47,10 +45,7 @@ public class LoginServlet extends HttpServlet {
 
                 resp.sendRedirect(req.getContextPath() + "/index.jsp");
             } else {
-                String message = extractJsonValue(apiResp.body, "message");
-                if (message == null || message.isEmpty()) {
-                    message = "Login failed (HTTP " + apiResp.statusCode + "): " + apiResp.body;
-                }
+                String message = Json.errorMessage(apiResp.body, "Login failed (HTTP " + apiResp.statusCode + ").");
                 req.setAttribute("error", message);
                 req.getRequestDispatcher("/login.jsp").forward(req, resp);
             }
@@ -58,35 +53,5 @@ public class LoginServlet extends HttpServlet {
             req.setAttribute("error", "Patient service is unreachable: " + ex.getMessage());
             req.getRequestDispatcher("/login.jsp").forward(req, resp);
         }
-    }
-
-    private String escapeJson(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value
-                .replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
-    }
-
-    private String extractJsonValue(String json, String key) {
-        if (json == null || key == null) {
-            return null;
-        }
-        Pattern stringPattern = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"");
-        Matcher stringMatcher = stringPattern.matcher(json);
-        if (stringMatcher.find()) {
-            return stringMatcher.group(1);
-        }
-
-        Pattern numberPattern = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
-        Matcher numberMatcher = numberPattern.matcher(json);
-        if (numberMatcher.find()) {
-            return numberMatcher.group(1);
-        }
-        return null;
     }
 }

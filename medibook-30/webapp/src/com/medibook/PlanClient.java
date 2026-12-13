@@ -1,17 +1,13 @@
 package com.medibook;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Loads the insurance plans from the Billing service so no plan is hard-coded in the pages. */
 public final class PlanClient {
-    private static final Pattern PLAN = Pattern.compile("\\{[^{}]*\\}");
-    private static final Pattern CODE = Pattern.compile("\"plan_code\"\\s*:\\s*\"([^\"]+)\"");
-    private static final Pattern NAME = Pattern.compile("\"plan_name\"\\s*:\\s*\"([^\"]*)\"");
-
     private PlanClient() {}
 
     /** @return list of {code, name}; empty if Billing is unavailable */
@@ -20,10 +16,13 @@ public final class PlanClient {
         try {
             ApiClient.ApiResponse res = ApiClient.sendRequest("GET", AppConfig.url("billing") + "/api/billing/plans", null);
             if (res.statusCode != 200 || res.body == null) return plans;
-            Matcher obj = PLAN.matcher(res.body);
-            while (obj.find()) {
-                Matcher c = CODE.matcher(obj.group()), n = NAME.matcher(obj.group());
-                if (c.find()) plans.add(new String[] {c.group(1), n.find() ? n.group(1) : c.group(1)});
+            JsonElement root = Json.parse(res.body);
+            if (!root.isJsonArray()) return plans;
+            for (JsonElement item : root.getAsJsonArray()) {
+                if (!item.isJsonObject()) continue;
+                JsonObject plan = item.getAsJsonObject();
+                String code = Json.text(plan, "plan_code"), name = Json.text(plan, "plan_name");
+                if (!code.isEmpty()) plans.add(new String[] {code, name.isEmpty() ? code : name});
             }
         } catch (IOException ignored) {
             // Billing down: the form simply offers "None"

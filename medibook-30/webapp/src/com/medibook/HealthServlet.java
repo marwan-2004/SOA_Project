@@ -1,5 +1,7 @@
 package com.medibook;
 
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonObject;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -16,28 +18,24 @@ public class HealthServlet extends HttpServlet {
         resp.setContentType("application/json; charset=UTF-8");
         PrintWriter out = resp.getWriter();
 
-        StringBuilder json = new StringBuilder();
-        json.append("{\n");
-        json.append("  \"webapp\": \"UP\",\n");
-        json.append("  \"services\": {\n");
-        json.append("    \"appointment\": ").append(checkService(AppConfig.url("appointment") + "/health")).append(",\n");
-        json.append("    \"doctor\": ").append(checkService(AppConfig.url("doctor") + "/health")).append(",\n");
-        json.append("    \"billing\": ").append(checkService(AppConfig.url("billing") + "/health")).append(",\n");
-        json.append("    \"patient\": ").append(checkService(AppConfig.url("patient") + "/health")).append(",\n");
-        json.append("    \"notification\": ").append(checkService(AppConfig.url("notification") + "/health")).append("\n");
-        json.append("  }\n");
-        json.append("}");
+        JsonObject services = new JsonObject();
+        for (String name : new String[] {"appointment", "doctor", "billing", "patient", "notification"}) {
+            services.addProperty(name, checkService(AppConfig.url(name) + "/health"));
+        }
+        JsonObject json = new JsonObject();
+        json.addProperty("webapp", "UP");
+        json.add("services", services);
 
-        out.print(json.toString());
+        out.print(new GsonBuilder().setPrettyPrinting().create().toJson(json));
         out.flush();
     }
 
     private String checkService(String url) {
         try {
             ApiClient.ApiResponse res = ApiClient.sendRequest("GET", url, null);
-            return res.statusCode == 200 ? "\"UP\"" : "\"DOWN (" + res.statusCode + ")\"";
+            return res.statusCode == 200 ? "UP" : "DOWN (" + res.statusCode + ")";
         } catch (IOException e) {
-            return "\"DOWN\"";
+            return "DOWN";
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.medibook;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -12,8 +14,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @WebServlet("/doctors")
 public class DoctorsServlet extends HttpServlet {
@@ -43,7 +43,7 @@ public class DoctorsServlet extends HttpServlet {
                 resp.setStatus(docResp.statusCode);
                 req.setAttribute("errorMessage", docResp.statusCode >= 500
                         ? "The doctor service is temporarily unavailable. Please try again later."
-                        : extractJsonValue(docResp.body, "message"));
+                        : Json.errorMessage(docResp.body, null));
                 if (req.getAttribute("errorMessage") == null) {
                     req.setAttribute("errorMessage", "Could not load doctors (HTTP " + docResp.statusCode + ").");
                 }
@@ -64,40 +64,21 @@ public class DoctorsServlet extends HttpServlet {
 
     static List<Map<String, String>> parseJsonObjects(String jsonArray) {
         List<Map<String, String>> result = new ArrayList<>();
-        if (jsonArray == null) {
+        JsonElement root = Json.parse(jsonArray);
+        if (!root.isJsonArray()) {
             return result;
         }
-        Matcher objMatcher = Pattern.compile("\\{[^{}]*\\}").matcher(jsonArray);
-        while (objMatcher.find()) {
-            String objText = objMatcher.group();
+        for (JsonElement item : root.getAsJsonArray()) {
+            if (!item.isJsonObject()) {
+                continue;
+            }
+            JsonObject object = item.getAsJsonObject();
             Map<String, String> map = new HashMap<>();
-            Matcher fieldMatcher = Pattern.compile("\"([^\"]+)\"\\s*:\\s*(\"([^\"]*)\"|(-?\\d+(?:\\.\\d+)?)|true|false|null)")
-                    .matcher(objText);
-            while (fieldMatcher.find()) {
-                String key = fieldMatcher.group(1);
-                String val;
-                if (fieldMatcher.group(3) != null) {
-                    val = fieldMatcher.group(3);
-                } else if (fieldMatcher.group(4) != null) {
-                    val = fieldMatcher.group(4);
-                } else {
-                    String raw = fieldMatcher.group(2);
-                    val = "null".equals(raw) ? "" : raw;
-                }
-                map.put(key, val);
+            for (String key : object.keySet()) {
+                map.put(key, Json.text(object, key));
             }
-            if (!map.isEmpty()) {
-                result.add(map);
-            }
+            result.add(map);
         }
         return result;
-    }
-
-    static String extractJsonValue(String json, String key) {
-        if (json == null || key == null) {
-            return null;
-        }
-        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
-        return m.find() ? m.group(1) : null;
     }
 }

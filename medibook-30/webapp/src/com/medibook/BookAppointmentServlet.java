@@ -1,5 +1,6 @@
 package com.medibook;
 
+import com.google.gson.JsonObject;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.HttpServlet;
@@ -7,9 +8,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import java.io.IOException;
-import java.util.Locale;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 @WebServlet("/book")
 public class BookAppointmentServlet extends HttpServlet {
@@ -35,24 +33,26 @@ public class BookAppointmentServlet extends HttpServlet {
                 showError(req, resp, "That slot does not exist.");
                 return;
             }
-            if (slot.statusCode == 200 && !"AVAILABLE".equals(value(slot.body, "status"))) {
+            if (slot.statusCode == 200 && !"AVAILABLE".equals(Json.text(Json.object(slot.body), "status"))) {
                 showError(req, resp, "Sorry, that slot has just been booked. Please choose another one.");
                 return;
             }
-            ApiClient.ApiResponse quote = ApiClient.postJson(BILLING,
-                    "{\"patient_id\":" + session.getAttribute("patientId") + ",\"doctor_id\":" + doctorId + "}");
+            JsonObject quoteRequest = new JsonObject();
+            quoteRequest.addProperty("patient_id", patientId(session));
+            quoteRequest.addProperty("doctor_id", Long.parseLong(doctorId));
+            ApiClient.ApiResponse quote = ApiClient.postJson(BILLING, quoteRequest.toString());
             if (quote.statusCode != 200) {
-                showError(req, resp, errorMessage(quote.body, "Could not calculate the price."));
+                showError(req, resp, Json.errorMessage(quote.body, "Could not calculate the price."));
                 return;
             }
             req.setAttribute("doctorId", doctorId);
             req.setAttribute("slotId", slotId);
-            req.setAttribute("quote", quote.body);
-            req.setAttribute("consultationFee", moneyValue(quote.body, "consultation_fee"));
-            req.setAttribute("loyaltyDiscount", moneyValue(quote.body, "loyalty_discount"));
-            req.setAttribute("insuranceCovered", moneyValue(quote.body, "insurance_covered"));
-            req.setAttribute("bookingFee", moneyValue(quote.body, "booking_fee"));
-            req.setAttribute("total", moneyValue(quote.body, "total"));
+            JsonObject price = Json.object(quote.body);
+            req.setAttribute("consultationFee", Json.money(price, "consultation_fee"));
+            req.setAttribute("loyaltyDiscount", Json.money(price, "loyalty_discount"));
+            req.setAttribute("insuranceCovered", Json.money(price, "insurance_covered"));
+            req.setAttribute("bookingFee", Json.money(price, "booking_fee"));
+            req.setAttribute("total", Json.money(price, "total"));
             req.getRequestDispatcher("/book.jsp").forward(req, resp);
         } catch (IOException ex) {
             showError(req, resp, "Billing service is temporarily unavailable. Please try again.");
@@ -73,23 +73,30 @@ public class BookAppointmentServlet extends HttpServlet {
             showError(req, resp, "A valid doctor, slot, and reason are required.");
             return;
         }
-        String body = "{\"patient_id\":" + session.getAttribute("patientId") + ",\"doctor_id\":" + doctorId
-                + ",\"slot_id\":" + slotId + ",\"reason\":\"" + escapeJson(reason.trim()) + "\"}";
+        JsonObject booking = new JsonObject();
+        booking.addProperty("patient_id", patientId(session));
+        booking.addProperty("doctor_id", Long.parseLong(doctorId));
+        booking.addProperty("slot_id", Long.parseLong(slotId));
+        booking.addProperty("reason", reason.trim());
         try {
-            ApiClient.ApiResponse result = ApiClient.postJson(BOOKING, body);
+            ApiClient.ApiResponse result = ApiClient.postJson(BOOKING, booking.toString());
             if (result.statusCode != 201) {
-                showError(req, resp, errorMessage(result.body, "Booking failed (HTTP " + result.statusCode + ")."));
+                showError(req, resp, Json.errorMessage(result.body, "Booking failed (HTTP " + result.statusCode + ")."));
                 return;
             }
-            req.setAttribute("appointmentId", value(result.body, "appointment_id"));
-            req.setAttribute("doctorName", value(result.body, "name"));
-            req.setAttribute("room", value(result.body, "room"));
-            req.setAttribute("slotDate", value(result.body, "slot_date"));
-            req.setAttribute("startTime", value(result.body, "start_time"));
-            req.setAttribute("total", moneyValue(result.body, "total"));
-            req.setAttribute("insuranceCovered", moneyValue(result.body, "insurance_covered"));
-            req.setAttribute("bookingFee", moneyValue(result.body, "booking_fee"));
-            req.setAttribute("notification", value(result.body, "notification"));
+            JsonObject reply = Json.object(result.body);
+            JsonObject doctor = Json.child(reply, "doctor");
+            JsonObject slot = Json.child(reply, "slot");
+            JsonObject invoice = Json.child(reply, "invoice");
+            req.setAttribute("appointmentId", Json.text(reply, "appointment_id"));
+            req.setAttribute("doctorName", Json.text(doctor, "name"));
+            req.setAttribute("room", Json.text(doctor, "room"));
+            req.setAttribute("slotDate", Json.text(slot, "slot_date"));
+            req.setAttribute("startTime", Json.text(slot, "start_time"));
+            req.setAttribute("total", Json.money(invoice, "total"));
+            req.setAttribute("insuranceCovered", Json.money(invoice, "insurance_covered"));
+            req.setAttribute("bookingFee", Json.money(invoice, "booking_fee"));
+            req.setAttribute("notification", Json.text(reply, "notification"));
             req.getRequestDispatcher("/confirmation.jsp").forward(req, resp);
         } catch (IOException ex) {
             showError(req, resp, "Appointment service is temporarily unavailable. Please try again.");
@@ -98,23 +105,8 @@ public class BookAppointmentServlet extends HttpServlet {
 
     private boolean positiveId(String value) { return value != null && value.matches("[1-9][0-9]*"); }
 
-    private String value(String json, String key) {
-        Matcher m = Pattern.compile("\\\"" + Pattern.quote(key) + "\\\"\\s*:\\s*(?:\\\"([^\\\"]*)\\\"|([^,}]+))").matcher(json == null ? "" : json);
-        return m.find() ? (m.group(1) != null ? m.group(1) : m.group(2).trim()) : "";
-    }
-
-    private String moneyValue(String json, String key) {
-        try { return String.format(Locale.US, "%.2f", Double.parseDouble(value(json, key))); }
-        catch (NumberFormatException ex) { return "0.00"; }
-    }
-
-    private String errorMessage(String json, String fallback) {
-        String message = value(json, "message");
-        return message.isEmpty() ? fallback : message;
-    }
-
-    private String escapeJson(String value) {
-        return value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r");
+    private long patientId(HttpSession session) {
+        return Long.parseLong(String.valueOf(session.getAttribute("patientId")));
     }
 
     private void showError(HttpServletRequest req, HttpServletResponse resp, String message) throws ServletException, IOException {
