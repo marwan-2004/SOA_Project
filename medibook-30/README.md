@@ -24,14 +24,12 @@ IS434 Service-Oriented Architecture project. One Java JSP/Servlet web app plus f
 ```
 README.md
 START-ALL.bat / STOP-ALL.bat / RESET-DATA.bat / STOP-DOCTOR-SERVICE.bat   one-click helpers (Windows)
-MANUAL_TESTING_GUIDE.md             testing through the website (no commands)
-MANUAL_TESTING_GUIDE_COMMANDLINE.md testing from PowerShell
-FRONTEND_FIX_REPORT.md              website fixes and verification
+PHASE2_TEST_RESULTS.md              recorded Phase 2 smoke-test results
 database/   schema.sql, sample_data.sql
 services/   appointment/ doctor/ billing/ patient/ notification/   (app.py, config.py, requirements.txt)
 webapp/     JSP + Jakarta Servlets (Tomcat 10.1); settings in src/medibook.properties
 postman/    medibook-30.postman_collection.json
-scripts/    start/stop/reset helpers and smoke-test.ps1
+scripts/    start/stop/reset helpers and smoke-test.ps1 (Phase 1 + Phase 2 checks)
 ```
 
 ## No hard-coded data
@@ -43,7 +41,7 @@ scripts/    start/stop/reset helpers and smoke-test.ps1
 Web app 8080 · Appointment 5001 · Doctor 5002 · Billing 5003 · Patient 5004 · Notification 5005 · MySQL 3306
 
 ## How to run
-**Easiest (this laptop, Windows):** double-click `START-ALL.bat` (starts the database, the five services and the website and opens `http://localhost:8080/medibook/`). `STOP-ALL.bat` stops everything, `RESET-DATA.bat` restores clean sample data. Step-by-step website tests: `MANUAL_TESTING_GUIDE.md`.
+**Easiest (this laptop, Windows):** double-click `START-ALL.bat` (starts the database, the five services and the website and opens `http://localhost:8080/medibook/`). `STOP-ALL.bat` stops everything, `RESET-DATA.bat` restores clean sample data. Automated checks: `.\scripts\smoke-test.ps1` (results in `PHASE2_TEST_RESULTS.md`).
 
 **Manually on any machine:**
 1. **Database** (MySQL 8 / MariaDB):
@@ -60,7 +58,7 @@ Web app 8080 · Appointment 5001 · Doctor 5002 · Billing 5003 · Patient 5004 
    ```
 3. **Patients** — create them through the website (**Register**) or `POST /api/patients/register`. Do not insert patients with SQL.
 4. **Web app** — compile `webapp/src` with `webapp/lib/servlet-api.jar` (or Tomcat's own `servlet-api.jar`) into `WEB-INF/classes` (include `medibook.properties`), deploy `webapp/web` to Tomcat 10.1 under `/medibook`, open `http://localhost:8080/medibook/`. `scripts/start-webapp.ps1` does exactly this.
-5. **Postman** — import `postman/medibook-30.postman_collection.json`, run folders top to bottom (or `newman run ...`).
+5. **Postman** — import `postman/medibook-30.postman_collection.json`, run folders `00`–`06` top to bottom (or `newman run ...`). Folder `07` is for manual fault-injection checks and requires stopping the service named in each request.
 
 ## Conventions
 - Every response is JSON. Every error is `{"error": {"code": "...", "message": "..."}}` — including unknown routes (404), wrong methods (405) and unexpected exceptions (500). No HTML error pages; Flask `debug` is off.

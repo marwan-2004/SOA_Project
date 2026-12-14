@@ -41,6 +41,6 @@ foreach ($name in $services.Keys) {
         $r = Invoke-WebRequest "http://localhost:$port/health" -UseBasicParsing -TimeoutSec 3
         Write-Host "[ OK ] $name ($port) -> $($r.Content.Trim())" -ForegroundColor Green
     } catch {
-        Write-Host "[FAIL] $name ($port) did not answer. See Troubleshooting in MANUAL_TESTING_GUIDE.md" -ForegroundColor Red
+        Write-Host "[FAIL] $name ($port) did not answer. Check its console window and that MySQL is running." -ForegroundColor Red
     }
 }
