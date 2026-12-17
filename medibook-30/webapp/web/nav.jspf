@@ -9,7 +9,9 @@
     <nav class="nav-links">
         <a href="index.jsp">Home</a>
         <a href="doctors">Doctors</a>
+        <a href="doctor">Doctor Dashboard</a>
         <% if (navPatientId != null) { %>
+            <a href="my-appointments">My Appointments</a>
             <span>Hi, <strong><%= navName %></strong></span>
             <a href="logout">Logout</a>
         <% } else { %>
