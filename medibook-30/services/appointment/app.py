@@ -22,10 +22,16 @@ def format_ts(value):
 
 
 def serialize(row):
-    return {"appointment_id": row["appointment_id"], "patient_id": row["patient_id"],
-            "doctor_id": row["doctor_id"], "slot_id": row["slot_id"], "reason": row["reason"],
-            "status": row["status"], "created_at": format_ts(row.get("created_at")),
-            "updated_at": format_ts(row.get("updated_at"))}
+    return {
+        "appointment_id": row["appointment_id"],
+        "patient_id": row["patient_id"],
+        "doctor_id": row["doctor_id"],
+        "slot_id": row["slot_id"],
+        "reason": row["reason"],
+        "status": row["status"],
+        "created_at": format_ts(row.get("created_at")),
+        "updated_at": format_ts(row.get("updated_at")),
+    }
 
 
 def call_get(service, path):
@@ -129,7 +135,7 @@ def book_appointment():
     if len(reason.strip()) > 255:
         return error_response("VALIDATION_ERROR", "reason must be at most 255 characters", 400)
 
-    patient, error = call_get("patient", f"/api/patients/{patient_id}")
+    _, error = call_get("patient", f"/api/patients/{patient_id}")
     if error:
         return error
     slot, error = call_get("doctor", f"/api/slots/{slot_id}")
@@ -162,8 +168,10 @@ def book_appointment():
         try:
             conn = get_db_connection()
             cursor = conn.cursor()
-            cursor.execute("INSERT INTO appointments (patient_id, doctor_id, slot_id, reason, status) VALUES (%s,%s,%s,%s,'CONFIRMED')",
-                           (patient_id, doctor_id, slot_id, reason.strip()))
+            cursor.execute(
+                "INSERT INTO appointments (patient_id, doctor_id, slot_id, reason, status) VALUES (%s,%s,%s,%s,'CONFIRMED')",
+                (patient_id, doctor_id, slot_id, reason.strip()),
+            )
             conn.commit()
             appointment_id = cursor.lastrowid
         finally:
@@ -172,9 +180,11 @@ def book_appointment():
             if conn and conn.is_connected():
                 conn.close()
 
-        invoice_response = requests.post(f"{SERVICE_URLS['billing']}/api/billing/invoices", json={
-            "appointment_id": appointment_id, "patient_id": patient_id, "doctor_id": doctor_id
-        }, timeout=REQUEST_TIMEOUT)
+        invoice_response = requests.post(
+            f"{SERVICE_URLS['billing']}/api/billing/invoices",
+            json={"appointment_id": appointment_id, "patient_id": patient_id, "doctor_id": doctor_id},
+            timeout=REQUEST_TIMEOUT,
+        )
         if invoice_response.status_code != 201:
             return fail_booking("Billing could not create the invoice", slot_id, appointment_id)
         body = invoice_response.json()
@@ -184,23 +194,36 @@ def book_appointment():
         return fail_booking("Could not save the appointment", slot_id, appointment_id)
     except Exception:
         app.logger.exception("Booking failed after the slot was reserved")
-        return fail_booking("Billing is unavailable" if appointment_id else "Could not save the appointment",
-                            slot_id, appointment_id)
+        return fail_booking(
+            "Billing is unavailable" if appointment_id else "Could not save the appointment",
+            slot_id,
+            appointment_id,
+        )
 
     doctor, _ = call_get("doctor", f"/api/doctors/{doctor_id}")
     notification = "FAILED"
     try:
-        sent = requests.post(f"{SERVICE_URLS['notification']}/api/notifications/send",
-                             json={"appointment_id": appointment_id, "type": "CONFIRMED"}, timeout=REQUEST_TIMEOUT)
+        sent = requests.post(
+            f"{SERVICE_URLS['notification']}/api/notifications/send",
+            json={"appointment_id": appointment_id, "type": "CONFIRMED"},
+            timeout=REQUEST_TIMEOUT,
+        )
         if sent.status_code == 201:
             notification = "SENT"
     except requests.RequestException:
         pass
-    return jsonify({"appointment_id": appointment_id, "status": "CONFIRMED",
-                    "doctor": {"doctor_id": doctor_id, "name": doctor.get("name") if doctor else "", "room": doctor.get("room") if doctor else ""},
-                    "slot": {"slot_id": slot_id, "slot_date": slot["slot_date"], "start_time": slot["start_time"]},
-                    "invoice": invoice,
-                    "notification": notification}), 201
+    return jsonify({
+        "appointment_id": appointment_id,
+        "status": "CONFIRMED",
+        "doctor": {
+            "doctor_id": doctor_id,
+            "name": doctor.get("name") if doctor else "",
+            "room": doctor.get("room") if doctor else "",
+        },
+        "slot": {"slot_id": slot_id, "slot_date": slot["slot_date"], "start_time": slot["start_time"]},
+        "invoice": invoice,
+        "notification": notification,
+    }), 201
 
 
 @app.route("/api/appointments/<int:appointment_id>", methods=["GET"])
@@ -226,14 +249,207 @@ def get_appointment(appointment_id):
 @app.route("/api/appointments", methods=["GET"])
 def list_appointments():
     patient_id = request.args.get("patient_id", type=int)
-    if not patient_id:
-        return error_response("VALIDATION_ERROR", "patient_id is required", 400)
+    doctor_id = request.args.get("doctor_id", type=int)
+    target_date = request.args.get("date", type=str)
+
+    if doctor_id is not None:
+        if doctor_id < 1:
+            return error_response("VALIDATION_ERROR", "doctor_id must be a positive integer", 400)
+        conn = cursor = None
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(
+                "SELECT * FROM appointments WHERE doctor_id=%s ORDER BY appointment_id DESC",
+                (doctor_id,),
+            )
+            rows = cursor.fetchall()
+        except mysql.connector.Error:
+            return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
+        finally:
+            if cursor:
+                cursor.close()
+            if conn and conn.is_connected():
+                conn.close()
+
+        result = []
+        for row in rows:
+            item = serialize(row)
+            slot_info, err = call_get("doctor", f"/api/slots/{row['slot_id']}")
+            if err:
+                return err
+            item["slot"] = slot_info
+            if target_date and slot_info.get("slot_date") != target_date.strip():
+                continue
+            patient_info, p_err = call_get("patient", f"/api/patients/{row['patient_id']}")
+            if p_err:
+                return p_err
+            item["patient_name"] = patient_info.get("name", "")
+            result.append(item)
+        return jsonify(result), 200
+
+    if not patient_id or patient_id < 1:
+        return error_response("VALIDATION_ERROR", "patient_id or doctor_id is required", 400)
+
     conn = cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM appointments WHERE patient_id=%s ORDER BY appointment_id DESC", (patient_id,))
+        cursor.execute(
+            "SELECT * FROM appointments WHERE patient_id=%s ORDER BY appointment_id DESC",
+            (patient_id,),
+        )
         return jsonify([serialize(row) for row in cursor.fetchall()]), 200
+    except mysql.connector.Error:
+        return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@app.route("/api/appointments/<int:appointment_id>/cancel", methods=["PUT"])
+def cancel_appointment(appointment_id):
+    conn = cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT * FROM appointments WHERE appointment_id=%s", (appointment_id,))
+        row = cursor.fetchone()
+        if not row:
+            return error_response("NOT_FOUND", f"Appointment {appointment_id} not found", 404)
+        if row["status"] != "CONFIRMED":
+            return error_response(
+                "INVALID_STATUS",
+                f"Cannot cancel appointment with status {row['status']}",
+                409,
+            )
+
+        cursor.execute(
+            "UPDATE appointments SET status='CANCELLED' WHERE appointment_id=%s AND status='CONFIRMED'",
+            (appointment_id,),
+        )
+        conn.commit()
+    except mysql.connector.Error:
+        if conn:
+            conn.rollback()
+        return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    try:
+        slot_resp = requests.put(
+            f"{SERVICE_URLS['doctor']}/api/slots/{row['slot_id']}/release",
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.RequestException:
+        return error_response("SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503)
+    if slot_resp.status_code == 404:
+        return error_response("NOT_FOUND", f"Slot {row['slot_id']} not found", 404)
+    if slot_resp.status_code not in (200, 409):
+        return error_response("SERVICE_UNAVAILABLE", "Doctor service could not release slot", 503)
+
+    try:
+        inv_resp = requests.put(
+            f"{SERVICE_URLS['billing']}/api/billing/invoices/{appointment_id}/cancel",
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.RequestException:
+        return error_response("SERVICE_UNAVAILABLE", "Billing service is unavailable", 503)
+    if inv_resp.status_code == 404:
+        return error_response("NOT_FOUND", f"Invoice for appointment {appointment_id} not found", 404)
+    if inv_resp.status_code not in (200, 409):
+        return error_response("SERVICE_UNAVAILABLE", "Billing service could not cancel invoice", 503)
+
+    try:
+        requests.post(
+            f"{SERVICE_URLS['notification']}/api/notifications/send",
+            json={"appointment_id": appointment_id, "type": "CANCELLED"},
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.RequestException:
+        pass
+
+    conn = cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT * FROM appointments WHERE appointment_id=%s", (appointment_id,))
+        updated = cursor.fetchone()
+        return jsonify(serialize(updated)), 200
+    except mysql.connector.Error:
+        return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+@app.route("/api/appointments/<int:appointment_id>/complete", methods=["PUT"])
+def complete_appointment(appointment_id):
+    conn = cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT * FROM appointments WHERE appointment_id=%s", (appointment_id,))
+        row = cursor.fetchone()
+        if not row:
+            return error_response("NOT_FOUND", f"Appointment {appointment_id} not found", 404)
+        if row["status"] != "CONFIRMED":
+            return error_response(
+                "INVALID_STATUS",
+                f"Cannot complete appointment with status {row['status']}",
+                409,
+            )
+
+        cursor.execute(
+            "UPDATE appointments SET status='COMPLETED' WHERE appointment_id=%s AND status='CONFIRMED'",
+            (appointment_id,),
+        )
+        conn.commit()
+    except mysql.connector.Error:
+        if conn:
+            conn.rollback()
+        return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+    try:
+        visit_resp = requests.put(
+            f"{SERVICE_URLS['patient']}/api/patients/{row['patient_id']}/visits",
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.RequestException:
+        return error_response("SERVICE_UNAVAILABLE", "Patient service is unavailable", 503)
+    if visit_resp.status_code == 404:
+        return error_response("NOT_FOUND", f"Patient {row['patient_id']} not found", 404)
+    if visit_resp.status_code != 200:
+        return error_response("SERVICE_UNAVAILABLE", "Patient service could not update visits", 503)
+
+    try:
+        requests.post(
+            f"{SERVICE_URLS['notification']}/api/notifications/send",
+            json={"appointment_id": appointment_id, "type": "COMPLETED"},
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.RequestException:
+        pass
+
+    conn = cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT * FROM appointments WHERE appointment_id=%s", (appointment_id,))
+        updated = cursor.fetchone()
+        return jsonify(serialize(updated)), 200
     except mysql.connector.Error:
         return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
     finally:
@@ -245,8 +461,11 @@ def list_appointments():
 
 # ---- Standard JSON error handlers (no HTML error pages) ----
 _HTTP_ERROR_CODES = {
-    400: "VALIDATION_ERROR", 404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED",
-    415: "VALIDATION_ERROR", 500: "INTERNAL_ERROR",
+    400: "VALIDATION_ERROR",
+    404: "NOT_FOUND",
+    405: "METHOD_NOT_ALLOWED",
+    415: "VALIDATION_ERROR",
+    500: "INTERNAL_ERROR",
 }
 
 
