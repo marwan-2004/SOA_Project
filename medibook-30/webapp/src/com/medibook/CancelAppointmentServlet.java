@@ -11,8 +11,6 @@ import java.io.IOException;
 @WebServlet("/cancel-appointment")
 public class CancelAppointmentServlet extends HttpServlet {
 
-    private static final String APPOINTMENTS_BASE_URL = AppConfig.url("appointment") + "/api/appointments/";
-
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
         req.setCharacterEncoding("UTF-8");
@@ -25,31 +23,27 @@ public class CancelAppointmentServlet extends HttpServlet {
         }
 
         String appointmentId = req.getParameter("appointmentId");
-        if (appointmentId == null || !appointmentId.matches("[1-9][0-9]*")) {
-            resp.setStatus(HttpServletResponse.SC_BAD_REQUEST);
-            req.setAttribute("errorMessage", "Invalid appointment ID.");
-            req.getRequestDispatcher("/error.jsp").forward(req, resp);
+        if (!Appointments.validId(appointmentId)) {
+            Appointments.fail(req, resp, HttpServletResponse.SC_BAD_REQUEST, "Invalid appointment ID.");
+            return;
+        }
+        // a patient may only cancel their own appointments
+        if (Appointments.loadOwned(req, resp, appointmentId) == null) {
             return;
         }
 
-        String url = APPOINTMENTS_BASE_URL + appointmentId + "/cancel";
         try {
-            ApiClient.ApiResponse apiResp = ApiClient.putJson(url, "{}");
+            ApiClient.ApiResponse apiResp = ApiClient.putJson(Appointments.URL + appointmentId + "/cancel", "{}");
             if (apiResp.statusCode != 200) {
-                resp.setStatus(apiResp.statusCode);
                 String fallback = apiResp.statusCode >= 500
-                        ? "This service is temporarily unavailable, please try again"
+                        ? Appointments.SERVICE_DOWN
                         : "Could not cancel appointment (HTTP " + apiResp.statusCode + ").";
-                req.setAttribute("errorMessage", Json.errorMessage(apiResp.body, fallback));
-                req.getRequestDispatcher("/error.jsp").forward(req, resp);
+                Appointments.fail(req, resp, apiResp.statusCode, Json.errorMessage(apiResp.body, fallback));
                 return;
             }
-
             resp.sendRedirect(req.getContextPath() + "/my-appointments?cancelled=1");
         } catch (IOException ex) {
-            resp.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
-            req.setAttribute("errorMessage", "This service is temporarily unavailable, please try again");
-            req.getRequestDispatcher("/error.jsp").forward(req, resp);
+            Appointments.fail(req, resp, HttpServletResponse.SC_SERVICE_UNAVAILABLE, Appointments.SERVICE_DOWN);
         }
     }
 }

@@ -68,6 +68,9 @@ def send_notification():
     if kind == "CONFIRMED":
         body = (f"Dear {patient['name']}, your appointment with {doctor['name']} is on "
                 f"{slot['slot_date']} at {slot['start_time']}, room {room}. Amount due: {total} EGP.")
+    elif kind == "RESCHEDULED":
+        body = (f"Dear {patient['name']}, your appointment with {doctor['name']} has been rescheduled "
+                f"to {slot['slot_date']} at {slot['start_time']}, room {room}.")
     else:
         body = (f"Dear {patient['name']}, your appointment with {doctor['name']} on "
                 f"{slot['slot_date']} at {slot['start_time']}, room {room}, has been {status_word}.")

@@ -18,6 +18,8 @@ import java.util.Map;
 @WebServlet("/my-appointments")
 public class MyAppointmentsServlet extends HttpServlet {
 
+    private static final String DOCTORS_URL = AppConfig.url("doctor") + "/api/doctors/";
+    private static final String SLOTS_URL = AppConfig.url("doctor") + "/api/slots/";
     private static final String PATIENT_BASE_URL = AppConfig.url("patient") + "/api/patients/";
 
     @Override
@@ -51,6 +53,8 @@ public class MyAppointmentsServlet extends HttpServlet {
             req.setAttribute("insurancePlanCode", Json.text(root, "insurance_plan_code"));
 
             List<Map<String, String>> appointments = new ArrayList<>();
+            Map<String, JsonObject> doctors = new HashMap<>();
+            Map<String, JsonObject> slots = new HashMap<>();
             if (root != null && root.has("appointments") && root.get("appointments").isJsonArray()) {
                 JsonArray arr = root.getAsJsonArray("appointments");
                 for (JsonElement el : arr) {
@@ -62,6 +66,7 @@ public class MyAppointmentsServlet extends HttpServlet {
                     for (String key : obj.keySet()) {
                         item.put(key, Json.text(obj, key));
                     }
+                    enrich(item, doctors, slots);
                     appointments.add(item);
                 }
             }
@@ -72,5 +77,29 @@ public class MyAppointmentsServlet extends HttpServlet {
             req.setAttribute("errorMessage", "This service is temporarily unavailable, please try again");
             req.getRequestDispatcher("/error.jsp").forward(req, resp);
         }
+    }
+
+    /** Adds the doctor's name and room and the slot's date and time. Missing details just stay empty. */
+    private void enrich(Map<String, String> item, Map<String, JsonObject> doctors, Map<String, JsonObject> slots) {
+        JsonObject doctor = lookup(doctors, DOCTORS_URL, item.get("doctor_id"));
+        JsonObject slot = lookup(slots, SLOTS_URL, item.get("slot_id"));
+        item.put("doctor_name", Json.text(doctor, "name"));
+        item.put("room", Json.text(doctor, "room"));
+        item.put("slot_date", Json.text(slot, "slot_date"));
+        item.put("start_time", Json.text(slot, "start_time"));
+    }
+
+    private JsonObject lookup(Map<String, JsonObject> cache, String baseUrl, String id) {
+        if (id == null || id.isEmpty()) {
+            return new JsonObject();
+        }
+        return cache.computeIfAbsent(id, key -> {
+            try {
+                ApiClient.ApiResponse res = ApiClient.get(baseUrl + key);
+                return res.statusCode == 200 ? Json.object(res.body) : new JsonObject();
+            } catch (IOException ex) {
+                return new JsonObject();
+            }
+        });
     }
 }

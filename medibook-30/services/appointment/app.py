@@ -309,154 +309,220 @@ def list_appointments():
             conn.close()
 
 
-@app.route("/api/appointments/<int:appointment_id>/cancel", methods=["PUT"])
-def cancel_appointment(appointment_id):
+def set_status(appointment_id, new_status, old_status):
+    """Atomic status change. Returns the number of rows changed (0 = somebody else changed it first)."""
+    conn = cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+        cursor.execute("UPDATE appointments SET status=%s WHERE appointment_id=%s AND status=%s",
+                       (new_status, appointment_id, old_status))
+        conn.commit()
+        return cursor.rowcount
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
+def revert_status(appointment_id, current, original):
+    """Compensation: put the status back. Returns False (and logs) if that failed too."""
+    try:
+        return set_status(appointment_id, original, current) == 1
+    except mysql.connector.Error as exc:
+        app.logger.critical("MANUAL FIX NEEDED: appointment %s is stuck as %s: %s", appointment_id, current, exc)
+        return False
+
+
+def reserve_slot(slot_id):
+    try:
+        return requests.put(f"{SERVICE_URLS['doctor']}/api/slots/{slot_id}/reserve", timeout=REQUEST_TIMEOUT).status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def load_appointment(appointment_id):
+    """Returns (row, error_response). Database trouble becomes a 503."""
     conn = cursor = None
     try:
         conn = get_db_connection()
         cursor = conn.cursor(dictionary=True)
         cursor.execute("SELECT * FROM appointments WHERE appointment_id=%s", (appointment_id,))
         row = cursor.fetchone()
-        if not row:
-            return error_response("NOT_FOUND", f"Appointment {appointment_id} not found", 404)
-        if row["status"] != "CONFIRMED":
-            return error_response(
-                "INVALID_STATUS",
-                f"Cannot cancel appointment with status {row['status']}",
-                409,
-            )
-
-        cursor.execute(
-            "UPDATE appointments SET status='CANCELLED' WHERE appointment_id=%s AND status='CONFIRMED'",
-            (appointment_id,),
-        )
-        conn.commit()
     except mysql.connector.Error:
-        if conn:
-            conn.rollback()
-        return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
+        return None, error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
     finally:
         if cursor:
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+    if not row:
+        return None, error_response("NOT_FOUND", f"Appointment {appointment_id} not found", 404)
+    return row, None
 
+
+def notify(appointment_id, kind):
+    """Best effort: the main action never fails because of a notification. Returns SENT or FAILED."""
     try:
-        slot_resp = requests.put(
-            f"{SERVICE_URLS['doctor']}/api/slots/{row['slot_id']}/release",
-            timeout=REQUEST_TIMEOUT,
-        )
+        sent = requests.post(f"{SERVICE_URLS['notification']}/api/notifications/send",
+                             json={"appointment_id": appointment_id, "type": kind}, timeout=REQUEST_TIMEOUT)
+        return "SENT" if sent.status_code == 201 else "FAILED"
     except requests.RequestException:
-        return error_response("SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503)
-    if slot_resp.status_code == 404:
-        return error_response("NOT_FOUND", f"Slot {row['slot_id']} not found", 404)
-    if slot_resp.status_code not in (200, 409):
-        return error_response("SERVICE_UNAVAILABLE", "Doctor service could not release slot", 503)
+        return "FAILED"
 
-    try:
-        inv_resp = requests.put(
-            f"{SERVICE_URLS['billing']}/api/billing/invoices/{appointment_id}/cancel",
-            timeout=REQUEST_TIMEOUT,
-        )
-    except requests.RequestException:
-        return error_response("SERVICE_UNAVAILABLE", "Billing service is unavailable", 503)
-    if inv_resp.status_code == 404:
-        return error_response("NOT_FOUND", f"Invoice for appointment {appointment_id} not found", 404)
-    if inv_resp.status_code not in (200, 409):
-        return error_response("SERVICE_UNAVAILABLE", "Billing service could not cancel invoice", 503)
 
-    try:
-        requests.post(
-            f"{SERVICE_URLS['notification']}/api/notifications/send",
-            json={"appointment_id": appointment_id, "type": "CANCELLED"},
-            timeout=REQUEST_TIMEOUT,
-        )
-    except requests.RequestException:
-        pass
+def reload_json(appointment_id, **extra):
+    row, error = load_appointment(appointment_id)
+    if error:
+        return error
+    body = serialize(row)
+    body.update(extra)
+    return jsonify(body), 200
 
-    conn = cursor = None
+
+@app.route("/api/appointments/<int:appointment_id>/cancel", methods=["PUT"])
+def cancel_appointment(appointment_id):
+    row, error = load_appointment(appointment_id)
+    if error:
+        return error
+    if row["status"] != "CONFIRMED":
+        return error_response("INVALID_STATUS", f"Cannot cancel appointment with status {row['status']}", 409)
     try:
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM appointments WHERE appointment_id=%s", (appointment_id,))
-        updated = cursor.fetchone()
-        return jsonify(serialize(updated)), 200
+        if set_status(appointment_id, "CANCELLED", "CONFIRMED") != 1:
+            return error_response("INVALID_STATUS", "The appointment was changed by someone else", 409)
     except mysql.connector.Error:
         return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
+
+    # Step 3: free the slot. If that fails nothing else has changed, so just undo the status.
+    if not release_slot(row["slot_id"]):
+        revert_status(appointment_id, "CANCELLED", "CONFIRMED")
+        return error_response("SERVICE_UNAVAILABLE",
+                              "The doctor service is unavailable; the appointment was not cancelled, please try again", 503)
+
+    # Step 4: cancel the invoice. 409 = already cancelled, which is fine.
+    try:
+        inv = requests.put(f"{SERVICE_URLS['billing']}/api/billing/invoices/{appointment_id}/cancel", timeout=REQUEST_TIMEOUT)
+        invoice_ok = inv.status_code in (200, 409)
+        if inv.status_code == 404:
+            app.logger.warning("Appointment %s had no invoice to cancel", appointment_id)
+            invoice_ok = True
+    except requests.RequestException:
+        invoice_ok = False
+    if not invoice_ok:
+        if reserve_slot(row["slot_id"]) and revert_status(appointment_id, "CANCELLED", "CONFIRMED"):
+            return error_response("SERVICE_UNAVAILABLE",
+                                  "The billing service is unavailable; the appointment was not cancelled, please try again", 503)
+        app.logger.critical("MANUAL FIX NEEDED: appointment %s cancelled but its invoice is still ISSUED", appointment_id)
+        return error_response("SERVICE_UNAVAILABLE",
+                              "The appointment was cancelled but its invoice could not be cancelled, please contact the clinic", 503)
+
+    notify(appointment_id, "CANCELLED")
+    return reload_json(appointment_id)
 
 
 @app.route("/api/appointments/<int:appointment_id>/complete", methods=["PUT"])
 def complete_appointment(appointment_id):
+    row, error = load_appointment(appointment_id)
+    if error:
+        return error
+    if row["status"] != "CONFIRMED":
+        return error_response("INVALID_STATUS", f"Cannot complete appointment with status {row['status']}", 409)
+    try:
+        if set_status(appointment_id, "COMPLETED", "CONFIRMED") != 1:
+            return error_response("INVALID_STATUS", "The appointment was changed by someone else", 409)
+    except mysql.connector.Error:
+        return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
+
+    try:
+        visit = requests.put(f"{SERVICE_URLS['patient']}/api/patients/{row['patient_id']}/visits", timeout=REQUEST_TIMEOUT)
+        visit_status = visit.status_code
+    except requests.RequestException:
+        visit_status = None
+    if visit_status != 200:
+        # The visit was not counted: undo the status so the doctor can simply try again.
+        revert_status(appointment_id, "COMPLETED", "CONFIRMED")
+        if visit_status == 404:
+            return error_response("NOT_FOUND", f"Patient {row['patient_id']} not found", 404)
+        return error_response("SERVICE_UNAVAILABLE",
+                              "The patient service is unavailable; the appointment was not completed, please try again", 503)
+
+    notify(appointment_id, "COMPLETED")
+    return reload_json(appointment_id)
+
+
+@app.route("/api/appointments/<int:appointment_id>/reschedule", methods=["PUT"])
+def reschedule_appointment(appointment_id):
+    """F2: move a CONFIRMED appointment to another slot of the same doctor."""
+    data = request.get_json(silent=True)
+    try:
+        new_slot_id = int(data["new_slot_id"])
+        if new_slot_id < 1:
+            raise ValueError()
+    except (TypeError, KeyError, ValueError):
+        return error_response("VALIDATION_ERROR", "A positive new_slot_id is required", 400)
+
+    row, error = load_appointment(appointment_id)
+    if error:
+        return error
+    if row["status"] != "CONFIRMED":
+        return error_response("INVALID_STATUS", f"Cannot reschedule appointment with status {row['status']}", 409)
+    old_slot_id = row["slot_id"]
+    if new_slot_id == old_slot_id:
+        return error_response("VALIDATION_ERROR", "The appointment is already in that slot", 400)
+    new_slot, error = call_get("doctor", f"/api/slots/{new_slot_id}")
+    if error:
+        return error
+    if int(new_slot["doctor_id"]) != int(row["doctor_id"]):
+        return error_response("VALIDATION_ERROR", "An appointment can only be moved to a slot of the same doctor", 400)
+
+    # 1. reserve the new slot first
+    try:
+        reserve = requests.put(f"{SERVICE_URLS['doctor']}/api/slots/{new_slot_id}/reserve", timeout=REQUEST_TIMEOUT)
+    except requests.ConnectionError:
+        return error_response("SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503)
+    except requests.RequestException:
+        if new_slot.get("status") == "AVAILABLE" and not has_confirmed_appointment(new_slot_id):
+            release_slot(new_slot_id)
+        return error_response("SERVICE_UNAVAILABLE", "Doctor service timed out", 503)
+    if reserve.status_code == 409:
+        return error_response("SLOT_NOT_AVAILABLE", f"Slot {new_slot_id} is already booked", 409)
+    if reserve.status_code == 404:
+        return error_response("NOT_FOUND", f"Slot {new_slot_id} not found", 404)
+    if reserve.status_code != 200:
+        return error_response("SERVICE_UNAVAILABLE", "Doctor service could not reserve the slot", 503)
+
+    # 2. release the old slot
+    if not release_slot(old_slot_id):
+        release_slot(new_slot_id)
+        return error_response("SERVICE_UNAVAILABLE", "Could not free the old slot; the appointment was not moved", 503)
+
+    # 3. point the appointment at the new slot
     conn = cursor = None
+    moved = False
     try:
         conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM appointments WHERE appointment_id=%s", (appointment_id,))
-        row = cursor.fetchone()
-        if not row:
-            return error_response("NOT_FOUND", f"Appointment {appointment_id} not found", 404)
-        if row["status"] != "CONFIRMED":
-            return error_response(
-                "INVALID_STATUS",
-                f"Cannot complete appointment with status {row['status']}",
-                409,
-            )
-
-        cursor.execute(
-            "UPDATE appointments SET status='COMPLETED' WHERE appointment_id=%s AND status='CONFIRMED'",
-            (appointment_id,),
-        )
+        cursor = conn.cursor()
+        cursor.execute("UPDATE appointments SET slot_id=%s WHERE appointment_id=%s AND status='CONFIRMED' AND slot_id=%s",
+                       (new_slot_id, appointment_id, old_slot_id))
         conn.commit()
-    except mysql.connector.Error:
-        if conn:
-            conn.rollback()
-        return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
+        moved = cursor.rowcount == 1
+    except mysql.connector.Error as exc:
+        app.logger.error("Could not move appointment %s: %s", appointment_id, exc)
     finally:
         if cursor:
             cursor.close()
         if conn and conn.is_connected():
             conn.close()
+    if not moved:
+        # undo: take the old slot back and free the new one
+        if not reserve_slot(old_slot_id):
+            app.logger.critical("MANUAL FIX NEEDED: appointment %s lost its old slot %s", appointment_id, old_slot_id)
+        release_slot(new_slot_id)
+        return error_response("SERVICE_UNAVAILABLE", "Could not save the change; the appointment was not moved", 503)
 
-    try:
-        visit_resp = requests.put(
-            f"{SERVICE_URLS['patient']}/api/patients/{row['patient_id']}/visits",
-            timeout=REQUEST_TIMEOUT,
-        )
-    except requests.RequestException:
-        return error_response("SERVICE_UNAVAILABLE", "Patient service is unavailable", 503)
-    if visit_resp.status_code == 404:
-        return error_response("NOT_FOUND", f"Patient {row['patient_id']} not found", 404)
-    if visit_resp.status_code != 200:
-        return error_response("SERVICE_UNAVAILABLE", "Patient service could not update visits", 503)
-
-    try:
-        requests.post(
-            f"{SERVICE_URLS['notification']}/api/notifications/send",
-            json={"appointment_id": appointment_id, "type": "COMPLETED"},
-            timeout=REQUEST_TIMEOUT,
-        )
-    except requests.RequestException:
-        pass
-
-    conn = cursor = None
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT * FROM appointments WHERE appointment_id=%s", (appointment_id,))
-        updated = cursor.fetchone()
-        return jsonify(serialize(updated)), 200
-    except mysql.connector.Error:
-        return error_response("SERVICE_UNAVAILABLE", "Appointment database is unavailable", 503)
-    finally:
-        if cursor:
-            cursor.close()
-        if conn and conn.is_connected():
-            conn.close()
+    # 4. notify (best effort)
+    return reload_json(appointment_id, notification=notify(appointment_id, "RESCHEDULED"))
 
 
 # ---- Standard JSON error handlers (no HTML error pages) ----
