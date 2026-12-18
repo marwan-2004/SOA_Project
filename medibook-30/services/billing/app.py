@@ -178,6 +178,49 @@ def create_invoice():
             conn.close()
 
 
+@app.route("/api/billing/invoices/<int:appointment_id>/cancel", methods=["PUT"])
+def cancel_invoice(appointment_id):
+    conn = cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            """
+            UPDATE invoices
+            SET status = 'CANCELLED'
+            WHERE appointment_id = %s AND status = 'ISSUED'
+            """,
+            (appointment_id,),
+        )
+        if cursor.rowcount == 0:
+            cursor.execute(
+                "SELECT status FROM invoices WHERE appointment_id = %s",
+                (appointment_id,),
+            )
+            existing = cursor.fetchone()
+            if not existing:
+                return error_response("NOT_FOUND", "Invoice not found", 404)
+            return error_response(
+                "INVALID_STATUS",
+                f"Cannot cancel invoice with status {existing['status']}",
+                409,
+            )
+        conn.commit()
+
+        cursor.execute("SELECT * FROM invoices WHERE appointment_id = %s", (appointment_id,))
+        row = cursor.fetchone()
+        return jsonify({key: (float(value) if isinstance(value, Decimal) else value.strftime("%Y-%m-%d") if hasattr(value, "isoformat") and key == "created_at" else value) for key, value in row.items()}), 200
+    except mysql.connector.Error:
+        if conn:
+            conn.rollback()
+        return error_response("SERVICE_UNAVAILABLE", "Billing database is unavailable", 503)
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
 @app.route("/api/billing/invoices/<int:appointment_id>", methods=["GET"])
 def get_invoice(appointment_id):
     conn = cursor = None

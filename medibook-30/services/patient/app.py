@@ -234,6 +234,76 @@ def get_patient(patient_id):
             conn.close()
 
 
+@app.route("/api/patients/<int:patient_id>/appointments", methods=["GET"])
+def get_patient_appointments(patient_id):
+    conn = None
+    cursor = None
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            """
+            SELECT patient_id, name, email, phone, insurance_plan_code, completed_visits
+            FROM patients
+            WHERE patient_id = %s
+            """,
+            (patient_id,),
+        )
+        patient = cursor.fetchone()
+        if not patient:
+            return error_response("NOT_FOUND", f"Patient {patient_id} not found", 404)
+
+        try:
+            response = requests.get(
+                f"{SERVICE_URLS['appointment']}/api/appointments",
+                params={"patient_id": patient_id},
+                timeout=REQUEST_TIMEOUT,
+            )
+        except requests.RequestException:
+            return error_response(
+                "SERVICE_UNAVAILABLE",
+                "Appointment service is unavailable",
+                503,
+            )
+
+        if response.status_code == 404:
+            return error_response("NOT_FOUND", "Patient appointments not found", 404)
+        if response.status_code != 200:
+            return error_response(
+                "SERVICE_UNAVAILABLE",
+                "Appointment service could not load patient appointments",
+                503,
+            )
+
+        try:
+            appointments = response.json()
+        except ValueError:
+            return error_response(
+                "SERVICE_UNAVAILABLE",
+                "Appointment service sent an invalid reply",
+                503,
+            )
+        if not isinstance(appointments, list):
+            return error_response(
+                "SERVICE_UNAVAILABLE",
+                "Appointment service sent an invalid reply",
+                503,
+            )
+
+        result = serialize_patient(patient)
+        result["appointments"] = appointments
+        return jsonify(result), 200
+
+    except mysql.connector.Error as err:
+        app.logger.error("Database error: %s", err)
+        return error_response("SERVICE_UNAVAILABLE", "Patient database is unavailable", 503)
+    finally:
+        if cursor:
+            cursor.close()
+        if conn and conn.is_connected():
+            conn.close()
+
+
 @app.route("/api/patients/<int:patient_id>/visits", methods=["PUT"])
 def increment_visits(patient_id):
     conn = None

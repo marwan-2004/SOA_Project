@@ -19,8 +19,8 @@
             boolean cancelledNotice = "1".equals(request.getParameter("cancelled"));
 
             @SuppressWarnings("unchecked")
-            List> appointments =
-                    (List>) request.getAttribute("appointments");
+            List<Map<String, String>> appointments =
+                    (List<Map<String, String>>) request.getAttribute("appointments");
         %>
         <div class="card">
             <h2>My Appointments</h2>
